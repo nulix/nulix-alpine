@@ -8,6 +8,7 @@ import tempfile
 import contextlib
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 UUID = re.compile(r"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 SHA = re.compile(r"^[a-f0-9]{64}$")
 STOP = False
@@ -305,6 +306,57 @@ def ensure_update_agent(repo, commit):
     except (OSError, AgentError, subprocess.TimeoutExpired):
         raise AgentError("agent-version") from None
 
+def download_archive(deployment, archive):
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect()
+    )
+    expected_size = deployment["size"]
+    started = time.monotonic()
+    digest, size = hashlib.sha256(), 0
+    with open(archive, "xb") as target:
+        for attempt in range(4):
+            headers = {"Accept-Encoding": "identity"}
+            if size:
+                headers["Range"] = f"bytes={size}-"
+            request = urllib.request.Request(deployment["url"], headers=headers)
+            remaining = 2700 - (time.monotonic() - started)
+            if remaining <= 0:
+                raise TimeoutError("Update download deadline exceeded")
+            try:
+                with opener.open(request, timeout=min(30, remaining)) as source:
+                    if getattr(source, "status", 200) == 206:
+                        expected_range = f"bytes {size}-{expected_size - 1}/{expected_size}"
+                        if not size or source.headers.get("Content-Range") != expected_range:
+                            raise AgentError("download")
+                    elif size:
+                        # Some storage endpoints ignore Range and send the full object.
+                        target.seek(0)
+                        target.truncate()
+                        digest, size = hashlib.sha256(), 0
+                    while size < expected_size:
+                        if time.monotonic() - started > 2700:
+                            raise TimeoutError("Update download deadline exceeded")
+                        chunk = source.read1(min(1024 * 1024, expected_size - size))
+                        if not chunk:
+                            raise http.client.IncompleteRead(b"", expected_size - size)
+                        target.write(chunk)
+                        digest.update(chunk)
+                        size += len(chunk)
+                    if source.read(1):
+                        raise AgentError("download")
+                    return digest.hexdigest()
+            except urllib.error.HTTPError as error:
+                if error.code not in (408, 429, 500, 502, 503, 504) or attempt == 3:
+                    raise
+                error.close()
+            except urllib.error.URLError as error:
+                if isinstance(error.reason, ssl.SSLError) or attempt == 3 or size == expected_size:
+                    raise
+            except (TimeoutError, ConnectionError, http.client.IncompleteRead):
+                if attempt == 3 or size == expected_size:
+                    raise
+            time.sleep(2 ** attempt)
+
 def apply_deployment(state, file):
     deployment = read_json(file)
     with open(state / "update.lock", "a+") as lock:
@@ -328,21 +380,10 @@ def apply_deployment(state, file):
                 url = urllib.parse.urlsplit(deployment["url"])
                 if url.scheme != "https" or url.username or url.password:
                     raise AgentError("download")
-                opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
-                digest, size, started = hashlib.sha256(), 0, time.monotonic()
-                with opener.open(deployment["url"], timeout=30) as source, open(archive, "xb") as target:
-                    while True:
-                        chunk = source.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        size += len(chunk)
-                        if size > deployment["size"] or time.monotonic() - started > 2700:
-                            raise AgentError("download")
-                        digest.update(chunk)
-                        target.write(chunk)
+                digest = download_archive(deployment, archive)
                 phase = "checksum"
                 update_state(state, deployment, "verifying")
-                if size != deployment["size"] or digest.hexdigest() != deployment["sha256"]:
+                if digest != deployment["sha256"]:
                     raise AgentError("checksum")
                 phase = "repository"
                 repo = Path(temporary) / "repository"
@@ -363,7 +404,7 @@ def apply_deployment(state, file):
                 # Persist identity and deployment state before requesting a normal reboot.
                 os.sync()
                 update_command(["/sbin/reboot"], 30)
-        except (OSError, ValueError, AgentError, subprocess.TimeoutExpired, tarfile.TarError, urllib.error.URLError) as error:
+        except (OSError, ValueError, AgentError, subprocess.TimeoutExpired, tarfile.TarError, urllib.error.URLError, http.client.IncompleteRead) as error:
             failure = phase
             if isinstance(error, AgentError) and str(error) in ("permission", "not-ostree", "space", "checksum", "repository", "stage", "reboot", "download", "agent-version"):
                 failure = str(error)
@@ -375,7 +416,7 @@ def apply_deployment(state, file):
                     failure = "download-tls"
                 elif isinstance(reason, TimeoutError):
                     failure = "download-timeout"
-                elif isinstance(error, urllib.error.URLError):
+                elif isinstance(error, (urllib.error.URLError, ConnectionError, http.client.IncompleteRead)):
                     failure = "download-network"
             update_state(state, deployment, "failed", failure)
             print("Update failed: " + failure + "; the running deployment was retained.", flush=True)

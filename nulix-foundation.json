@@ -12,7 +12,7 @@
         "kernel": "raspberrypi/linux@a1073743767f9e7fdc7017ababd2a07ea0c97c1c",
         "bootloader": "u-boot/u-boot@e50b1e8715011def8aff1588081a2649a2c6cd47",
         "firmware": "raspberrypi/firmware@f1ea7092589bc9627c23916132baa7841932b707",
-        "agent": "0.4.0"
+        "agent": "0.6.0"
       }
     }
   ]
