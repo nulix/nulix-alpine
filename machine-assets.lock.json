@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 2,
+  "machine": "raspberry-pi-3",
+  "sourceCommit": "a8fde0a0f31ecd847d195bb2d43a40e0d4664875",
+  "inputsSha256": "a0a858d8f2e23faa8f914ce801727efc7f2afd1ddef29127d6eb8c6580df8b01",
+  "componentInputs": {
+    "rootfs-base": "927c9193b82e74b43ba96994ec9ef368fa9e6c64b84ac23432bb67b607818468",
+    "linux-kernel": "23c6ab0c171d5b6a66149338fb9555e4f14f746a2a720e6e0391d6c7a025b800",
+    "u-boot": "20853786d66389de181c91252963d7861e58ea93ef1704b8844692430bec3060",
+    "firmware": "e9882e818c4b7caec2104725cbc2cb01bcc913c3e0c18b4be25b70fb2b81b43e",
+    "ostree-initramfs": "60967c01ce850a98a663bd7e0d42526a321d28b778de730f1f5fb71d89a16a8d"
+  },
+  "componentVersions": {
+    "rootfs-base": {
+      "version": "3.25.0",
+      "line": "3.25"
+    },
+    "linux-kernel": {
+      "version": "6.18.67",
+      "line": "6.18",
+      "sourceRevision": "7b0090ac2e6ef164e94320a1a8e1617f542510f7"
+    },
+    "u-boot": {
+      "version": "2027.01-rc4",
+      "line": "2027.01-rc4",
+      "sourceRevision": "496cb67596cf83a0c75a9ccf138c6fb4069c730f"
+    },
+    "firmware": {
+      "version": "2026.05.18-c3948a1826c8",
+      "line": "2026.05",
+      "sourceRevision": "c3948a1826c8fd56c5068f5554954a99007b7359"
+    },
+    "ostree-initramfs": {
+      "version": "1.0.0",
+      "line": "1.0"
+    }
+  },
+  "components": {
+    "rootfs-base": "ghcr.io/nulix/nulix-alpine/raspberry-pi-3/rootfs-base/3.25@sha256:384c3102a892d87396d6ae063e61c15ef05de8ce4de4eeec731581afc13121ee",
+    "linux-kernel": "ghcr.io/nulix/nulix-alpine/raspberry-pi-3/linux-kernel/6.18@sha256:d0e4704d661f7fddc101c3199eac50edae085803c51acd3e86098b18dd8af4f6",
+    "u-boot": "ghcr.io/nulix/nulix-alpine/raspberry-pi-3/u-boot/2027.01-rc4@sha256:10e0d68d33432257d6b4b17b04453baa511a4861cc7b4a72df4b6ff9f1437d30",
+    "firmware": "ghcr.io/nulix/nulix-alpine/raspberry-pi-3/firmware/2026.05@sha256:7db283441a71c74b3aee82049344b2f3a34853364a2e738ed541751b3f40ed35",
+    "ostree-initramfs": "ghcr.io/nulix/nulix-alpine/raspberry-pi-3/ostree-initramfs/1.0@sha256:0e1a290f7bc107a749d65d4795e852529d2c523c2c34b13971a14f07920fa7e6"
+  }
+}
