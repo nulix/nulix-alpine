@@ -88,6 +88,7 @@ RUN chmod +x $ROOTFS/etc/init.d/tmpfiles && \
 RUN cd $ROOTFS/etc/conf.d && \
     cp agetty agetty.$SERIAL_PORT && \
     sed -i "s/^#baud=\"\"/baud=\"$SERIAL_BAUD\"/" agetty.$SERIAL_PORT && \
+    sed -i 's/^#agetty_options=""/agetty_options="--issue-file \/etc\/issue"/' agetty.$SERIAL_PORT && \
     cd $ROOTFS/etc/init.d && \
     ln -s agetty agetty.$SERIAL_PORT
 
@@ -251,10 +252,10 @@ RUN if [ -d var-local ]; then \
         mv var-local $ROOTFS/var/local; \
     fi
 
-# get back var/lib/$VIRT_TECH
-RUN if [ -d "var-lib-$VIRT_TECH" ]; then \
+# get back var/lib/$MACHINE_VIRT
+RUN if [ -d "var-lib-$MACHINE_VIRT" ]; then \
         mkdir $ROOTFS/var/lib; \
-        mv var-lib-$VIRT_TECH $ROOTFS/var/lib/$VIRT_TECH; \
+        mv var-lib-$MACHINE_VIRT $ROOTFS/var/lib/$MACHINE_VIRT; \
     fi
 
 # create sysroot directory to which physical sysroot will be mounted

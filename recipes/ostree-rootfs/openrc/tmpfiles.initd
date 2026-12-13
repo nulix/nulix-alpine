@@ -12,6 +12,7 @@ depend() {
 
 start() {
 	ebegin "Starting tmpfiles"
+	mkdir -p /var/empty; chmod 755 /var/empty
 	mkdir -p /var/rootdirs; chmod 755 /var/rootdirs
 	mkdir -p /var/rootdirs/opt; chmod 755 /var/rootdirs/opt
 	mkdir -p /var/rootdirs/mnt; chmod 755 /var/rootdirs/mnt

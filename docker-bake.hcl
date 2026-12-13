@@ -1,5 +1,9 @@
 variable "ALPINE_VERSION" {
-  default = "3.22.2"
+  default = "3.25.0"
+}
+
+variable "DISTRO_VERSION" {
+  default = "1.0.0"
 }
 
 variable "MACHINE_VIRT" {
@@ -72,6 +76,7 @@ target "ostree-rootfs" {
     MACHINE_NAME = "${MACHINE_NAME}"
     MACHINE_ARCH = "${MACHINE_ARCH}"
     MACHINE_VIRT = "${MACHINE_VIRT}"
+    DISTRO_VERSION = "${DISTRO_VERSION}"
     PACKAGES = "alpine-base,busybox,openssh,ca-certificates,tzdata,curl,chrony,dosfstools,e2fsprogs,e2fsprogs-extra,parted,htop,iproute2,agetty,agetty-openrc,openrc,openrc-init,sudo"
   }
 

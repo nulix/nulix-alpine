@@ -18,7 +18,7 @@ target "firmware" {
   args = {
     MACHINE_NAME = "${MACHINE_NAME}"
     FIRMWARE_REPO = "https://github.com/raspberrypi/firmware.git"
-    FIRMWARE_REV = "f1ea7092589bc9627c23916132baa7841932b707"
+    FIRMWARE_REV = "c3948a1826c8fd56c5068f5554954a99007b7359"
   }
 }
 
@@ -26,7 +26,7 @@ target "u-boot" {
   args = {
     MACHINE_NAME = "${MACHINE_NAME}"
     UBOOT_REPO = "https://github.com/u-boot/u-boot.git"
-    UBOOT_REV = "e50b1e8715011def8aff1588081a2649a2c6cd47"
+    UBOOT_REV = "496cb67596cf83a0c75a9ccf138c6fb4069c730f"
     UBOOT_DEFCONFIG = "rpi_3_b_plus_defconfig"
     UBOOT_ENV_SIZE = "${UBOOT_ENV_SIZE}"
   }
@@ -36,7 +36,7 @@ target "linux-kernel" {
   args = {
     MACHINE_ARCH = "${MACHINE_ARCH}"
     KERNEL_REPO = "https://github.com/raspberrypi/linux.git"
-    KERNEL_REV = "a1073743767f9e7fdc7017ababd2a07ea0c97c1c"
+    KERNEL_REV = "7b0090ac2e6ef164e94320a1a8e1617f542510f7"
     KERNEL_DEFCONFIG = "bcm2711_defconfig"
     KERNEL_IMAGE = "${KERNEL_IMAGE}"
   }
