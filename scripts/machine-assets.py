@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish versioned, machine-scoped OCI build inputs and immutable digest locks."""
+"""Publish versioned OCI build inputs and immutable digest locks."""
 import argparse
 import hashlib
 import json
@@ -68,15 +68,30 @@ def release_versions():
     return versions
 
 
-def release_descriptor(repository, component, info, source_hash, channel='stable'):
+def release_descriptor(repository, component, info, source_hash, channel='stable', legacy=False):
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*', repository) or channel not in ('stable', 'dev'):
         raise ValueError('Invalid repository or release channel')
-    metadata = {'schemaVersion': 2, 'machine': MACHINE, 'component': component,
+    if component not in PUBLISHED_COMPONENTS:
+        raise ValueError('Unknown component')
+    metadata = {'schemaVersion': 2 if legacy else 3, 'machine': MACHINE, 'component': component,
                 'release': info, 'sourceInputsSha256': source_hash, 'channel': channel}
+    if not legacy and component in ('rootfs-base', 'ostree-initramfs'):
+        metadata.pop('machine')
+        metadata['platform'] = 'linux/arm64'
     publication_hash = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()
-    image = f'ghcr.io/{repository}/{MACHINE}/{component}/{info["line"]}' + ('-dev' if channel == 'dev' else '')
+    if legacy:
+        path = f'{MACHINE}/{component}/{info["line"]}' + ('-dev' if channel == 'dev' else '')
+    elif component == 'rootfs-base':
+        path = 'rootfs-base/alpine'
+    elif component == 'ostree-initramfs':
+        path = 'ostree-initramfs'
+    else:
+        path = f'{MACHINE}/{component}'
+    image = f'ghcr.io/{repository}/{path}'
+    suffix = '-dev' if channel == 'dev' else ''
     return {'image': image, 'tag': image + ':input-' + publication_hash,
-            'versionTag': image + ':' + info['version'] + '-' + publication_hash[:12],
+            'versionTag': image + ':' + info['version'] + suffix + '-' + publication_hash[:12],
+            'aliases': [image + ':' + version + suffix for version in dict.fromkeys((info['version'], info['line']))],
             'publicationHash': publication_hash}
 
 
@@ -133,18 +148,17 @@ def check():
     print('Verified pinned components for ' + MACHINE)
 
 
-def add_tag(tag, source, digest, strict=True):
-    existing = published_digest(tag)
+def add_tag(tag, source, digest, strict=True, create_namespaces=False):
+    existing = published_digest(tag, allow_missing_namespace=create_namespaces)
     if existing == digest:
         return
     if existing is not None:
         if strict:
             raise ValueError('Refusing to overwrite an existing immutable component tag: ' + tag)
-        return
     run(['docker', 'buildx', 'imagetools', 'create', '--prefer-index=false', '--tag', tag, source])
 
 
-def publish(repository, channel='stable', create_namespaces=False):
+def publish(repository, channel='stable', create_namespaces=False, bake_files=()):
     repository = repository.lower()
     revision = run(['git', 'rev-parse', 'HEAD'], capture=True).strip()
     dirty=run(['git','status','--porcelain','--untracked-files=normal'],capture=True)
@@ -155,7 +169,7 @@ def publish(repository, channel='stable', create_namespaces=False):
     source_inputs = {c: fingerprint(c) for c in PUBLISHED_COMPONENTS}
     # A common immutable tag identifies the reviewed hardware combination. Rootfs
     # Base has its own independent inputs and never forces hardware recompilation.
-    cohort = hashlib.sha256(json.dumps({'inputs': inputs, 'versions': {c: versions[c] for c in COMPONENTS}}, sort_keys=True).encode()).hexdigest()
+    cohort = hashlib.sha256(json.dumps({'inputs': inputs, 'versions': {c: versions[c] for c in COMPONENTS}, 'channel': channel}, sort_keys=True).encode()).hexdigest()
     output = ROOT / 'out' / 'machine-assets';output.mkdir(parents=True, exist_ok=True)
     components = {};reused = [];built = [];repacked = []
     for component in PUBLISHED_COMPONENTS:
@@ -165,7 +179,15 @@ def publish(repository, channel='stable', create_namespaces=False):
         digest = published_digest(tag, allow_missing_namespace=create_namespaces)
         legacy_image = f'ghcr.io/{repository}/{MACHINE}-{component}'
         legacy_digest = None
-        if digest is None and component in COMPONENTS:
+        if digest is None:
+            # Move exact publications from the former release-family packages.
+            for old_channel in (channel, 'dev' if channel == 'stable' else 'stable'):
+                old = release_descriptor(repository, component, info, source_inputs[component], old_channel, legacy=True)
+                legacy_digest = published_digest(old['tag'], allow_missing_namespace=True)
+                if legacy_digest:
+                    legacy_image = old['image']
+                    break
+        if digest is None and legacy_digest is None and component in COMPONENTS:
             legacy_digest = published_digest(legacy_image + ':input-' + source_inputs[component], allow_missing_namespace=True)
             if legacy_digest is None:
                 legacy_digest = published_digest(legacy_image + ':' + inputs, allow_missing_namespace=True)
@@ -181,6 +203,9 @@ def publish(repository, channel='stable', create_namespaces=False):
                   'io.nulix.machine': MACHINE, 'io.nulix.component': component,
                   'io.nulix.release.line': info['line'], 'io.nulix.channel': channel,
                   'io.nulix.inputs.sha256': source_inputs[component]}
+        if component in ('rootfs-base', 'ostree-initramfs'):
+            labels.pop('io.nulix.machine')
+            labels['org.opencontainers.image.architecture'] = 'arm64'
         if component == 'rootfs-base':
             labels['io.nulix.alpine.version'] = info['version']
         if info.get('sourceRevision'):
@@ -200,7 +225,7 @@ def publish(repository, channel='stable', create_namespaces=False):
             digest = json.loads(metadata.read_text())['containerimage.digest']
             repacked.append(component)
         else:
-            args = bake() + [component, '--set', component + '.output=type=image,push=true', '--set', component + '.tags=' + tag]
+            args = bake() + [arg for file in bake_files for arg in ('-f', file)] + [component, '--set', component + '.output=type=image,push=true', '--set', component + '.tags=' + tag]
             for key, value in labels.items():
                 args += ['--set', component + '.labels.' + key + '=' + value]
             args += ['--set', component + '.cache-from=type=registry,ref=' + image + ':buildcache',
@@ -212,9 +237,11 @@ def publish(repository, channel='stable', create_namespaces=False):
         if not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
             raise ValueError('BuildKit returned an invalid component digest')
         components[component] = image + '@' + digest
-        add_tag(descriptor['versionTag'], components[component], digest)
+        add_tag(descriptor['versionTag'], components[component], digest, create_namespaces=create_namespaces)
+        for alias in descriptor['aliases']:
+            add_tag(alias, components[component], digest, strict=False, create_namespaces=create_namespaces)
         if component in COMPONENTS:
-            add_tag(image + ':' + cohort, components[component], digest)
+            add_tag(image + ':' + cohort, components[component], digest, create_namespaces=create_namespaces)
     previous = json.loads((ROOT / LOCK).read_text()) if (ROOT / LOCK).is_file() else {}
     if previous.get('inputsSha256') == inputs and previous.get('components') == components:
         revision = previous.get('sourceCommit', revision)
@@ -242,10 +269,11 @@ if __name__ == '__main__':
     parser.add_argument('command', choices=('publish', 'check', 'versions'))
     parser.add_argument('--repository', default='nulix/nulix-alpine')
     parser.add_argument('--channel', choices=('stable', 'dev'), default='stable')
+    parser.add_argument('--bake-file', action='append', default=[], help='Additional Bake overlay used for component builds')
     parser.add_argument('--create-namespaces', action='store_true', help='Explicit first-publication bootstrap for GHCR namespaces that return 403 before creation')
     args = parser.parse_args()
     try:
-        if args.command == 'publish': publish(args.repository, args.channel, args.create_namespaces)
+        if args.command == 'publish': publish(args.repository, args.channel, args.create_namespaces, args.bake_file)
         elif args.command == 'check': check()
         else: print(json.dumps(release_versions(), indent=2))
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:

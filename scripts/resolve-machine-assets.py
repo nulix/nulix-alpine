@@ -64,13 +64,13 @@ def render(components):
     return '\n'.join(lines) + '\n'
 
 
-def prepare(root, repository='nulix/nulix-alpine', probe=inspect):
+def prepare(root, repository='nulix/nulix-alpine', probe=inspect, ignore_pins=False):
     root = Path(root).resolve()
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*', repository):
         raise ValueError('Invalid foundation registry repository')
     tool = root / 'scripts/machine-assets.py'
     pins = [root / name for name in ('machine-assets.lock.json', 'hosted-machine-assets.hcl')]
-    if any(file.exists() or file.is_symlink() for file in pins):
+    if not ignore_pins and any(file.exists() or file.is_symlink() for file in pins):
         if not all(file.is_file() and not file.is_symlink() for file in (*pins, tool)):
             raise ValueError('Incomplete or invalid committed machine asset pins')
         subprocess.run(['python3', str(tool), 'check'], cwd=root, check=True,
@@ -98,7 +98,15 @@ def prepare(root, repository='nulix/nulix-alpine', probe=inspect):
     # source compilation. These are not latest/version guesses.
     if source_inputs:
         for index,name in enumerate(names):
-            if results[index][0] or name not in COMPONENTS:
+            if results[index][0]:
+                continue
+            if 'release_descriptor' in publisher and versions[name].get('version'):
+                old = publisher['release_descriptor'](repository, name, versions[name], source_inputs[name], legacy=True)
+                ref, reason = probe(old['tag'])
+                if ref:
+                    results[index] = (ref, None)
+                    continue
+            if name not in COMPONENTS:
                 continue
             old=f'ghcr.io/{repository}/{MACHINE}-{name}'
             for tag in ('input-'+source_inputs[name],inputs):
@@ -127,10 +135,11 @@ def prepare(root, repository='nulix/nulix-alpine', probe=inspect):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--ignore-pins', action='store_true', help='Discover current inputs instead of using committed locks')
     parser.add_argument('--project', default='.')
     parser.add_argument('--repository', default='nulix/nulix-alpine')
     args = parser.parse_args()
     try:
-        print(json.dumps(prepare(args.project, args.repository)))
+        print(json.dumps(prepare(args.project, args.repository, ignore_pins=args.ignore_pins)))
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         parser.exit(1, 'Machine asset discovery failed: ' + str(error) + '\n')

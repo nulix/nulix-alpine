@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/github/actions/workflow/status/nulix/nulix-alpine/build.yml?branch=main" />
+  <img src="https://img.shields.io/github/actions/workflow/status/nulix/nulix-alpine/build-and-publish.yml?branch=main" />
   <img src="https://img.shields.io/github/license/nulix/nulix-alpine" />
   <img src="https://img.shields.io/github/last-commit/nulix/nulix-alpine" />
   <img src="https://img.shields.io/github/repo-size/nulix/nulix-alpine" />
@@ -143,8 +143,10 @@ See [LICENSE](LICENSE)
 
 ## Versioned OCI components
 
-Rootfs Base, kernel, bootloader, firmware and initramfs are published in machine-
-scoped release families such as
-`ghcr.io/nulix/nulix-alpine/raspberry-pi-3/linux-kernel/6.12`.
+Rootfs Base and initramfs are shared ARM64 packages; kernel, bootloader and
+firmware use machine-specific packages such as
+`ghcr.io/nulix/nulix-alpine/raspberry-pi-3/linux-kernel`. Versions are tags, and
+builds consume immutable digests. The **Build and publish image** workflow
+publishes changed components before assembling the SD image.
 See [component publication and consumption](docs/prebuilt-machine-assets.md) for
 release metadata, stable/dev namespaces, reuse rules and GitHub Actions setup.

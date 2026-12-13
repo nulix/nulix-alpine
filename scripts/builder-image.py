@@ -71,14 +71,14 @@ def render(ref, targets):
     return '\n'.join(lines) + '\n'
 
 
-def resolve(root, repository='nulix/nulix-alpine', overlays=(), require=False):
+def resolve(root, repository='nulix/nulix-alpine', overlays=(), require=False, ignore_lock=False):
     root = Path(root).resolve()
     inputs = fingerprint(root)
     image = image_name(repository)
     lock_path = root / 'builder-image.lock.json'
     if lock_path.is_symlink():
         raise ValueError('Build tooling lock cannot be a symlink')
-    if lock_path.exists():
+    if lock_path.exists() and not ignore_lock:
         lock = json.loads(lock_path.read_text())
         ref = lock.get('ref', '')
         if lock.get('schemaVersion') != 1 or lock.get('inputsSha256') != inputs or not re.fullmatch(re.escape(image) + r'@sha256:[a-f0-9]{64}', ref):
@@ -136,6 +136,7 @@ def main():
     parser.add_argument('--project', default='.')
     parser.add_argument('--repository', default='nulix/nulix-alpine')
     parser.add_argument('--bake-file', action='append', default=[])
+    parser.add_argument('--ignore-lock', action='store_true', help='Resolve current tooling inputs instead of the committed lock')
     parser.add_argument('--require', action='store_true')
     parser.add_argument('--builder')
     args = parser.parse_args()
@@ -144,7 +145,7 @@ def main():
     elif args.action == 'fingerprint':
         print(fingerprint(args.project))
     else:
-        print(json.dumps(resolve(args.project, args.repository, args.bake_file, args.require)))
+        print(json.dumps(resolve(args.project, args.repository, args.bake_file, args.require, args.ignore_lock)))
 
 
 if __name__ == '__main__':

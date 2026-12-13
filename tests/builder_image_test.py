@@ -52,6 +52,16 @@ class BuilderImageTests(unittest.TestCase):
                 (root/'builder-image.lock.json').unlink();(root/'.nulix').symlink_to(root,target_is_directory=True)
                 with patch.object(tool,'inspect',return_value='sha256:'+'a'*64),self.assertRaisesRegex(ValueError,'symlink'):tool.resolve(root)
 
+    def test_current_input_discovery_can_explicitly_ignore_a_stale_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plan = self.fixture(root)
+            (root/'builder-image.lock.json').write_text('{}')
+            with patch.object(tool, 'command', return_value=json.dumps(plan)), patch.object(tool, 'inspect', return_value='sha256:'+'a'*64):
+                result = tool.resolve(root, ignore_lock=True)
+            self.assertEqual(result['mode'], 'published')
+            self.assertTrue(result['ref'].endswith('@sha256:'+'a'*64))
+
     def test_an_existing_tooling_image_is_never_rebuilt(self):
         with tempfile.TemporaryDirectory() as directory,patch.object(tool,'fingerprint',return_value='a'*64),patch.object(tool,'inspect',return_value='sha256:'+'b'*64):
             calls=[]

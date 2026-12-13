@@ -1,173 +1,135 @@
-# Versioned machine components in GHCR
+# Reusable build components in GHCR
 
-NULIX publishes a credential-free Rootfs Base and four hardware components. The
-canonical package layout is:
+NULIX publishes build inputs separately from the final SD image. Package paths
+stay the same across versions; releases and channels are tags within each package.
 
-```text
-ghcr.io/<owner>/<repository>/<machine>/<component>/<release-family>
-```
-
-For the current Raspberry Pi 3 profile:
-
-| Package under `ghcr.io/nulix/nulix-alpine/` | Full upstream/NULIX version |
+| Package under `ghcr.io/nulix/nulix-alpine/` | Example version tag |
 | --- | --- |
-| `raspberry-pi-3/rootfs-base/3.22` | Alpine 3.22.2 |
-| `raspberry-pi-3/linux-kernel/6.12` | Linux 6.12.62 + matching modules and DTBs |
-| `raspberry-pi-3/u-boot/2025.10` | U-Boot 2025.10 + boot script |
-| `raspberry-pi-3/firmware/2025.12` | 2025-12-17 firmware snapshot `f1ea7092589b` |
-| `raspberry-pi-3/ostree-initramfs/1.0` | NULIX OSTree initramfs 1.0.0 |
+| `rootfs-base/alpine` | `3.25.0` |
+| `raspberry-pi-3/linux-kernel` | `6.18.67` |
+| `raspberry-pi-3/u-boot` | `2027.01-rc4` |
+| `raspberry-pi-3/firmware` | `2026.05.18-c3948a1826c8` |
+| `ostree-initramfs` | `1.0.0` |
 
-The `dev` publishing channel adds `-dev` to each family namespace, for example
-`raspberry-pi-3/linux-kernel/6.12-dev`. These are separate GHCR packages, not tags
-of the stable package. Each package has an `input-<publication-hash>` lookup tag
-and a full-version/build tag such as `6.12.62-<hash-prefix>`. Consumers always pin
-`@sha256:...`; neither tag is a substitute for a digest lock.
+Rootfs Base is an Alpine userspace image without Raspberry Pi settings. The
+initramfs is also independent of the board; both currently target `linux/arm64`.
+The package contents and input fingerprints account for architecture. Kernel
+packages include matching modules and DTBs; U-Boot and firmware remain specific
+to the machine. The four artifact packages are build inputs, not runnable OS images.
 
-## Rootfs Base and OS customization
+Each package has an immutable `input-<publication-hash>` lookup tag and an
+immutable version/build tag such as `6.18.67-<hash-prefix>`. Convenient full-version
+and release-family aliases, such as `6.18.67` and `6.18`, may move when recipes
+change. The `dev` channel uses `-dev` version aliases in the same package, such as
+`6.18.67-dev` and `6.18-dev`; its input hash also includes the channel.
+Builds always consume `@sha256:...`, never a mutable release alias.
 
-`recipes/rootfs-base/Dockerfile` supplies the Alpine userspace image used by the
-rootfs recipe. `ALPINE_VERSION` is shared through Bake. The base does not contain
-a device certificate, enrollment token, user's SSH key, Compose stack or user
-profile. Rootfs/agent customization and the OSTree commit are assembled per OS
-build. This is not a preconfigured user OS and does not introduce APK artifacts.
-The other four packages are scratch build-input images, not application containers.
+## Combined GitHub Actions workflow
 
-## Release metadata
+**Build and publish image** (`.github/workflows/build-and-publish.yml`) runs on a
+GitHub-hosted ARM64 runner. On relevant pushes to `main`, it:
 
-`machines/raspberry-pi-3.components.json` records the full versions, release
-families and pinned upstream revisions. Publication validates it against effective
-Bake arguments: hardware source pins, board, architecture and Alpine version.
-When updating a source revision, update its full version/family metadata as well.
-For the NULIX-owned initramfs, bump its version when its boot behavior changes.
-Firmware uses a date/source snapshot because upstream has no semantic release
-number for this package. A build fingerprint distinguishes rebuilds of a source
-version with changed recipes or tooling.
+1. Tests asset locking and validates release metadata against Bake inputs.
+2. Signs in to GHCR with `GITHUB_TOKEN` and publishes changed build tooling.
+3. Looks up exact component input tags, reusing publications or building missing inputs.
+4. Writes component digest locks and a Bake overlay.
+5. Builds the rootfs and SD image using those exact digests and the published tooling.
+6. Validates the XZ stream and uploads `nulix-os.img.xz` for seven days.
+7. Uploads digest pins for 30 days and proposes stable pin updates in a review PR.
 
-Inspect the release plan without building or publishing:
+Publication finishes before image assembly starts. Component source targets are
+removed from the assembly graph, so the two stages do not compile them twice.
+Component builds use registry caches, and rootfs/image assembly uses GitHub Actions
+caches. Unchanged published components are reused without compilation.
+
+Pull requests run tests and build the image without signing in, publishing,
+updating pins, or opening PRs. They discover exact publicly readable publications;
+missing inputs can build from source. Discovery ignores committed locks for this
+validation build so changed recipes are tested rather than rejected as stale pins.
+Manual runs outside `main` also build without publishing.
+
+Manual runs on `main` can select `stable` or `dev` and enable `components_only`
+to publish inputs without assembling an image. The old standalone publication
+workflow has been retired. There is one automatic pipeline for component and OS
+changes, avoiding competing publication and assembly jobs.
+
+New package paths can return 403 before their first publication. Trusted runs
+allow creation of those namespaces by default; manual dispatch can disable it.
+Actual unauthorized responses still fail. New GHCR packages may start private:
+make them public for anonymous local and pull-request builds, or configure pull
+credentials separately on trusted hosts. Credentials are never stored in OS images.
+
+Stable publication opens a digest-pin PR after the image build. If GitHub policy
+blocks automatic PR creation, the job provides a compare link and the pins remain
+available as an artifact. Image assembly already uses the generated pins from the
+same run; it does not wait for the PR to merge. Merge pins to record the reviewed
+component composition for later builds. Dev runs upload pins without proposing a
+stable pin update.
+
+## Release metadata and local use
+
+`machines/raspberry-pi-3.components.json` records full versions, release families,
+and upstream revisions. Update it together with source pins in the machine Bake
+file. Alpine's recorded version must match `ALPINE_VERSION`. `DISTRO_VERSION` is
+the separate NULIX OS version used in the login banner and OSTree commit metadata.
+For the initramfs, bump its version when boot behavior changes. Firmware versions
+use a commit date and source prefix because upstream has no semantic release.
+
+Inspect versions without building:
 
 ```sh
 python3 scripts/machine-assets.py versions
 ```
 
-Publication requires committed source. Generated lock/overlay changes are allowed,
-but dirty recipes or release metadata are rejected before registry writes so image
-provenance points to the exact checked-out Git commit.
-
-## GitHub Actions publication
-
-Push these changes to `main`, or run **Publish versioned OS components** from
-Actions. The job uses a GitHub-hosted ARM64 runner and the repository's
-`GITHUB_TOKEN` with `packages: write`. It does not use the Oracle build slot.
-Relevant recipe, machine-version, Bake or publisher changes trigger the workflow;
-rootfs profile, agent-only and documentation changes do not republish components.
-
-The workflow checks input tags first. Existing hardware is migrated by reusing its
-exact old artifact layers and repackaging only OCI labels. This does not run a
-kernel, firmware or bootloader compiler. Only a missing source/input fingerprint
-causes compilation. The first migration builds the small Rootfs Base image and
-repackages the four already-published hardware images. Later unchanged runs do not
-build, repackage or retag anything. Promotion between stable/dev families also
-reuses exact matching source inputs; changing channels does not compile hardware.
-
-The summary lists reused, repackaged and built components plus exact published
-references. Authentication/network failures normally fail the check before an
-expensive compile. If GHCR returns 403 because a **new namespace has not been
-created**, rerun the workflow manually with `create_namespaces` enabled. This is
-an explicit first-publication bootstrap, not a fix for invalid credentials.
-Rootfs Base publishes first, so a write-permission failure occurs before any
-hardware compile. Use this bootstrap only for expected new packages.
-
-New GHCR packages may initially be private. Set each newly created package family
-public in GitHub package settings for anonymous discovery/pulls. Alternatively,
-configure read-only pull credentials separately on the platform and builder.
-Credentials belong on hosts, never in any component or device image.
-
-Stable runs save all five digest pins in `machine-assets.lock.json` (schema 2)
-and `hosted-machine-assets.hcl`, then open a review PR. If GitHub policy blocks
-Actions from opening PRs, the workflow keeps the pushed pin branch and supplies a
-manual compare link. Review/merge the pins, build and test the Pi image before
-releasing the reviewed OS recipe. A `dev` run uploads the pins as an Actions
-artifact but does not automatically propose them as the stable foundation pins.
-
-## Compatibility and migration
-
-A shared immutable 64-character tag identifies a reviewed hardware combination.
-Rootfs Base is versioned independently; updating Alpine or the agent does not
-force kernel/bootloader/firmware compilation. Existing source-input hashes are
-preserved, allowing reuse of already-published components. Legacy flat package paths remain readable during migration, but the publisher
-only writes machine-scoped, versioned paths; it never recreates retired flat
-namespaces. Before deleting legacy packages, migrate any locks or saved OS
-compositions that still reference them.
-
-The schema-2 consumption overlay pins Rootfs Base, kernel, bootloader, firmware and
-initramfs. The build graph consumes only rootfs/image targets and the necessary
-builder tooling, not component source targets. The resolver discovers canonical
-versioned packages even before a generated pin PR is merged. Older source revisions
-without version metadata continue using legacy discovery. An image that was
-explicitly selected/pinned cannot silently fall back to a different component.
-Missing unpinned components retain the existing source-build fallback behavior.
+Publish from a clean, committed checkout on an authenticated ARM64 Docker host:
 
 ```sh
-python3 scripts/resolve-machine-assets.py
+python3 scripts/builder-image.py publish --repository nulix/nulix-alpine
+python3 scripts/builder-image.py resolve --require --ignore-lock
+python3 scripts/machine-assets.py publish --repository nulix/nulix-alpine \
+  --bake-file .nulix/builder-image.hcl --create-namespaces
+# Add --channel dev for development release tags.
+python3 scripts/machine-assets.py check
+
+docker buildx bake -f docker-bake.hcl -f machines/raspberry-pi-3.hcl \
+  -f hosted-machine-assets.hcl -f .nulix/builder-image.hcl \
+  ostree-rootfs ostree-sd-image
+```
+
+Without publishing, discover matching components and build:
+
+```sh
+python3 scripts/resolve-machine-assets.py --ignore-pins
+python3 scripts/builder-image.py resolve --ignore-lock
+# Add the tooling overlay only if the resolver reports one.
 docker buildx bake -f docker-bake.hcl -f machines/raspberry-pi-3.hcl \
   -f .nulix/machine-assets.hcl ostree-rootfs ostree-sd-image
 ```
 
-Or, after merging the generated pins:
+Committed locks remain strict by default: `machine-assets.py check` rejects changed
+inputs or altered overlays. `--ignore-pins` and `--ignore-lock` explicitly request
+current-input discovery rather than consuming a selected composition.
 
-```sh
-python3 scripts/machine-assets.py check
-docker buildx bake -f docker-bake.hcl -f machines/raspberry-pi-3.hcl \
-  -f hosted-machine-assets.hcl
-```
+## Migration and tooling
 
-Manual publication on an authenticated ARM64 Docker host:
+Former package paths such as `raspberry-pi-3/linux-kernel/6.12` and
+`raspberry-pi-3/rootfs-base/3.22` remain readable. The publisher probes exact old
+publication hashes and legacy input fingerprints before compiling. When matching
+layers exist, it republishes them with updated OCI labels in the new package;
+this does not compile a kernel or rebuild the base. Changed inputs still require
+new builds. Existing digest locks keep working while their recipes remain unchanged.
+No new publications are written to the retired paths. Keep old packages until
+saved compositions and locks referencing them have been migrated.
 
-```sh
-python3 scripts/machine-assets.py publish --repository nulix/nulix-alpine
-# Development family namespaces:
-python3 scripts/machine-assets.py publish --repository nulix/nulix-alpine --channel dev
-```
+`build-tools/arm64` contains the Ubuntu compiler and tooling used by component and
+image builds. Its fingerprint includes the builder recipe and effective Bake
+arguments. Publication writes `builder-image.lock.json`, and resolution generates
+`.nulix/builder-image.hcl`. The combined workflow passes that overlay to component
+compilation and image assembly, so tooling is not installed again in each stage.
 
 ## Device update boundary
 
-The flashable image includes bootloader and boot firmware. OSTree deployment does
-not automatically replace U-Boot or all boot-partition firmware. Bootloader changes
-remain disabled for subsequent user OS versions, and firmware changes still require
-a supported boot-file delivery path or a newly flashed image. Keep the recipe's
-`delivery: reflash` policy until that separate OTA path is implemented and tested.
-
-## Prebuilt builder tooling
-
-`ghcr.io/nulix/nulix-alpine/build-tools/arm64` contains the trusted Ubuntu tooling
-used for OSTree and image assembly. It contains no customer profile or enrollment
-credentials. The publisher hashes the builder context and effective Bake arguments,
-reuses an existing `input-<hash>` publication, and writes an immutable digest to
-`builder-image.lock.json`. Rootfs, agent and application changes do not alter this
-hash. Publish with:
-
-```sh
-python3 scripts/builder-image.py publish --repository nulix/nulix-alpine
-```
-
-The component-publication workflow also publishes this tooling and includes its
-lock in the reviewed pin PR. Set the new GHCR package public once so anonymous
-hosted/local pulls work. The image-build workflow resolves the tooling after its
-component overlay and fails if no matching tooling publication is available;
-rerun it after publishing a new builder revision. The CLI prefers matching published
-tooling; hosted component builds require it. Existing committed locks must match
-the actual tooling recipe, and network/authentication failures do not authorize
-substituting an unrelated image.
-
-The generated `.nulix/builder-image.hcl` replaces the `builder` contexts with that
-digest and removes the standalone source builder from the effective default group.
-With a selected component composition, only `ostree-rootfs` and `ostree-sd-image`
-remain in the build graph.
-
-## Single-pass image compression
-
-The SD-image recipe exports `nulix-os.img.xz` directly using fast XZ compression.
-There is no intermediate Bzip2 artifact. Hosted builds validate the XZ stream and
-its expanded-size limit, then upload those exact bytes without another raw image
-copy or recompression. The runner adapts older reviewed Bzip2 recipes to this same
-XZ export; older external compressed outputs remain readable for compatibility.
+The SD-image recipe directly exports `nulix-os.img.xz`. The flashable image includes
+bootloader and boot firmware. OSTree updates do not automatically replace U-Boot
+or all boot-partition firmware; use a newly flashed image until a supported boot-file
+update path is implemented and tested.

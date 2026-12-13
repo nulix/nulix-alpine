@@ -105,7 +105,11 @@ class VersionedPublicationTests(unittest.TestCase):
                 builds.append(component);metadata.write_text(json.dumps({component:{'containerimage.digest':digest}}))
             else:
                 dockerfile=(Path(args[-1])/'Dockerfile').read_text();self.assertNotIn('RUN ',dockerfile);self.assertIn('FROM ghcr.io/',dockerfile)
-                self.assertIn('io.nulix.machine',dockerfile);self.assertIn('org.opencontainers.image.version',dockerfile)
+                self.assertIn('org.opencontainers.image.version',dockerfile)
+                if component in ('rootfs-base', 'ostree-initramfs'):
+                    self.assertNotIn('io.nulix.machine', dockerfile)
+                else:
+                    self.assertIn('io.nulix.machine', dockerfile)
                 repackages.append(component);metadata.write_text(json.dumps({'containerimage.digest':digest}))
             registry[tag]=digest
             return ''
@@ -115,8 +119,9 @@ class VersionedPublicationTests(unittest.TestCase):
         info=self.versions()['linux-kernel']
         stable=assets.release_descriptor('nulix/nulix-alpine','linux-kernel',info,'a'*64)
         dev=assets.release_descriptor('nulix/nulix-alpine','linux-kernel',info,'a'*64,'dev')
-        self.assertEqual(stable['image'],'ghcr.io/nulix/nulix-alpine/raspberry-pi-3/linux-kernel/6.12')
-        self.assertTrue(dev['image'].endswith('/linux-kernel/6.12-dev'))
+        self.assertEqual(stable['image'],'ghcr.io/nulix/nulix-alpine/raspberry-pi-3/linux-kernel')
+        self.assertEqual(dev['image'], stable['image'])
+        self.assertIn(':6.12.62-dev-', dev['versionTag'])
         self.assertIn(':6.12.62-',stable['versionTag']);self.assertNotEqual(stable['tag'],dev['tag'])
 
     def test_first_migration_repackages_hardware_layers_and_only_builds_rootfs_base(self):
@@ -125,11 +130,43 @@ class VersionedPublicationTests(unittest.TestCase):
             with patch.object(assets,'published_digest',side_effect=lookup),patch.object(assets,'run',side_effect=command):assets.publish('nulix/nulix-alpine')
             self.assertEqual(built,['rootfs-base']);self.assertEqual(set(repacked),set(assets.COMPONENTS))
             lock=json.loads((assets.ROOT/assets.LOCK).read_text());self.assertEqual(lock['schemaVersion'],2);self.assertEqual(len(lock['components']),5)
-            self.assertIn('/raspberry-pi-3/rootfs-base/3.22@',lock['components']['rootfs-base'])
+            self.assertIn('/rootfs-base/alpine@',lock['components']['rootfs-base'])
             self.assertEqual(assets.overlay(lock).count('docker-image://'),6)
-            self.assertTrue(all('/raspberry-pi-3/' in ref for ref in lock['components'].values()))
+            self.assertIn('/ostree-initramfs@', lock['components']['ostree-initramfs'])
             self.assertTrue(writes)
-            self.assertTrue(all('/raspberry-pi-3/' in tag for tag in writes), 'Publication must not recreate legacy namespaces')
+            self.assertFalse(any('/raspberry-pi-3-' in tag or '/linux-kernel/6.12' in tag for tag in writes), 'Publication must not recreate legacy namespaces')
+
+    def test_migration_from_release_family_packages_reuses_all_components(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(assets, 'ROOT', Path(directory)), patch.object(assets, 'release_versions', return_value=self.versions()), patch.object(assets, 'fingerprint', return_value='a'*64), patch.object(assets, 'check'):
+            registry, built, repacked, writes, lookup, command = self.fake_registry(missing=assets.COMPONENTS)
+            for name, info in self.versions().items():
+                old = assets.release_descriptor('nulix/nulix-alpine', name, info, 'a'*64, legacy=True)
+                registry[old['tag']] = 'sha256:'+'4'*64
+            with patch.object(assets, 'published_digest', side_effect=lookup), patch.object(assets, 'run', side_effect=command):
+                assets.publish('nulix/nulix-alpine')
+            self.assertEqual(built, [])
+            self.assertEqual(set(repacked), set(assets.PUBLISHED_COMPONENTS))
+
+    def test_shared_packages_are_independent_of_machine_and_channel_paths(self):
+        for name in ('rootfs-base', 'ostree-initramfs'):
+            info = self.versions()[name]
+            before = assets.release_descriptor('nulix/nulix-alpine', name, info, 'a'*64)
+            with patch.object(assets, 'MACHINE', 'another-board'):
+                after = assets.release_descriptor('nulix/nulix-alpine', name, info, 'a'*64)
+            self.assertEqual(before, after)
+            self.assertNotIn('/raspberry-pi-3/', before['image'])
+            self.assertIn(before['image']+':'+info['version'], before['aliases'])
+
+    def test_component_compilation_uses_tooling_overlay(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(assets, 'ROOT', Path(directory)), patch.object(assets, 'release_versions', return_value=self.versions()), patch.object(assets, 'fingerprint', return_value='a'*64), patch.object(assets, 'check'):
+            registry, built, repacked, writes, lookup, command = self.fake_registry(missing=assets.COMPONENTS)
+            def with_tooling(args, capture=False):
+                if 'bake' in args:
+                    self.assertIn('.nulix/builder-image.hcl', args)
+                return command(args, capture)
+            with patch.object(assets, 'published_digest', side_effect=lookup), patch.object(assets, 'run', side_effect=with_tooling):
+                assets.publish('nulix/nulix-alpine', bake_files=['.nulix/builder-image.hcl'])
+            self.assertEqual(set(built), set(assets.PUBLISHED_COMPONENTS))
 
     def test_unchanged_publications_do_not_rebuild_repackage_retag_or_change_source_pin(self):
         with tempfile.TemporaryDirectory() as directory,patch.object(assets,'ROOT',Path(directory)),patch.object(assets,'release_versions',return_value=self.versions()),patch.object(assets,'fingerprint',return_value='a'*64),patch.object(assets,'check'):

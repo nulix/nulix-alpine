@@ -50,6 +50,15 @@ class AssetResolutionTests(unittest.TestCase):
             (root/'machine-assets.lock.json').write_text('{}')
             with self.assertRaises(ValueError):resolver.prepare(root,probe=lambda _:self.fail('must not probe'))
 
+    def test_current_input_discovery_can_explicitly_ignore_committed_pins(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(resolver, 'fingerprint', return_value='a'*64):
+            root = Path(temp)
+            self.fixture(root)
+            (root/'machine-assets.lock.json').write_text('{}')
+            report = resolver.prepare(root, ignore_pins=True, probe=lambda image: (image.rsplit(':', 1)[0]+'@sha256:'+'b'*64, None))
+            self.assertEqual(report['mode'], 'discovered')
+            self.assertEqual(report['compiled'], [])
+
     def test_registry_access_error_is_reported_without_exposing_output(self):
         result=subprocess.CompletedProcess([],1,'','unauthorized secret-placeholder')
         with patch.object(resolver.subprocess,'run',return_value=result):
@@ -87,4 +96,23 @@ class AssetResolutionTests(unittest.TestCase):
             with patch.object(resolver.runpy,'run_path',return_value=publisher):report=resolver.prepare(root,probe=probe)
             self.assertEqual(report['compiled'],['rootfs-base'])
             self.assertEqual(len(report['reused']),4)
+    def test_release_family_migration_can_reuse_the_shared_alpine_base(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.fixture(root)
+            (root/'machines/raspberry-pi-3.components.json').write_text('{}')
+            names = ('rootfs-base', *resolver.COMPONENTS)
+            def descriptor(repo, name, info, source, legacy=False):
+                path = 'raspberry-pi-3/'+name+'/3.22' if legacy else name
+                return {'tag': 'ghcr.io/'+repo+'/'+path+':input-'+source}
+            publisher = {'PUBLISHED_COMPONENTS': names, 'release_versions': lambda: {name: {'version': '3.22.2'} for name in names}, 'fingerprint': lambda component=None: 'a'*64, 'release_descriptor': descriptor}
+            def probe(image):
+                if '/raspberry-pi-3/' in image:
+                    return image.rsplit(':', 1)[0]+'@sha256:'+'b'*64, None
+                return None, 'not published'
+            with patch.object(resolver.runpy, 'run_path', return_value=publisher):
+                report = resolver.prepare(root, probe=probe)
+            self.assertEqual(report['compiled'], [])
+            self.assertIn('rootfs-base', report['reused'])
+
 if __name__=='__main__':unittest.main()

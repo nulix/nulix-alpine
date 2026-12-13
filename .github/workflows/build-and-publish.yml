@@ -1,0 +1,183 @@
+name: Build and publish image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - builder/**
+      - recipes/**
+      - machines/**
+      - docker-bake.hcl
+      - scripts/**
+      - tests/**
+      - machine-assets.lock.json
+      - hosted-machine-assets.hcl
+      - builder-image.lock.json
+      - .github/workflows/build-and-publish.yml
+  pull_request:
+    paths:
+      - builder/**
+      - recipes/**
+      - machines/**
+      - docker-bake.hcl
+      - scripts/**
+      - tests/**
+      - machine-assets.lock.json
+      - hosted-machine-assets.hcl
+      - builder-image.lock.json
+      - .github/workflows/build-and-publish.yml
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Component release channel
+        type: choice
+        options: [stable, dev]
+        default: stable
+      components_only:
+        description: Publish components without building the SD image
+        type: boolean
+        default: false
+      create_namespaces:
+        description: Allow first publication to new GHCR package paths
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-and-publish-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and publish Raspberry Pi 3 image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: write
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Free space for kernel compilation
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Test asset locking
+        run: python3 -m unittest discover -s tests -p '*test.py'
+      - name: Validate component release metadata
+        run: python3 scripts/machine-assets.py versions
+      - name: Sign in to GHCR
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GH_ACTOR" --password-stdin
+      - name: Publish changed build tooling
+        if: env.PUBLISH == 'true'
+        run: python3 scripts/builder-image.py publish --repository "$REPOSITORY"
+      - name: Resolve build tooling
+        run: |
+          args=(resolve --repository "$REPOSITORY" --ignore-lock)
+          if test "$PUBLISH" = true; then args+=(--require); fi
+          python3 scripts/builder-image.py "${args[@]}" > /tmp/nulix-builder-image.json
+          cat /tmp/nulix-builder-image.json
+      - name: Publish changed components
+        if: env.PUBLISH == 'true'
+        env:
+          CHANNEL: ${{ inputs.channel || 'stable' }}
+          CREATE_NAMESPACES: ${{ github.event_name != 'workflow_dispatch' || inputs.create_namespaces }}
+        run: |
+          args=(publish --repository "$REPOSITORY" --channel "$CHANNEL")
+          if test "$CREATE_NAMESPACES" = true; then args+=(--create-namespaces); fi
+          tooling=$(python3 -c 'import json; print(json.load(open("/tmp/nulix-builder-image.json"))["overlay"] or "")')
+          if test -n "$tooling"; then args+=(--bake-file "$tooling"); fi
+          python3 scripts/machine-assets.py "${args[@]}"
+      - name: Prepare image build inputs
+        id: bake-inputs
+        if: inputs.components_only != true
+        run: |
+          args=(-f docker-bake.hcl -f machines/raspberry-pi-3.hcl)
+          if test "$PUBLISH" = true; then
+            # Consume the exact digests just published; no component source builds.
+            args+=(-f hosted-machine-assets.hcl)
+          else
+            python3 scripts/resolve-machine-assets.py --repository "$REPOSITORY" --ignore-pins > /tmp/nulix-machine-assets.json
+            cat /tmp/nulix-machine-assets.json
+            overlay=$(python3 -c 'import json; print(json.load(open("/tmp/nulix-machine-assets.json"))["overlay"] or "")')
+            if test -n "$overlay"; then args+=(-f "$overlay"); fi
+          fi
+          tooling=$(python3 -c 'import json; print(json.load(open("/tmp/nulix-builder-image.json"))["overlay"] or "")')
+          if test -n "$tooling"; then args+=(-f "$tooling"); fi
+          {
+            echo 'files<<BAKE_FILES'
+            for ((i=1; i<${#args[@]}; i+=2)); do printf '%s\n' "${args[i]}"; done
+            echo 'BAKE_FILES'
+          } >> "$GITHUB_OUTPUT"
+      - name: Build NULIX Alpine image
+        if: inputs.components_only != true
+        uses: docker/bake-action@v6
+        with:
+          source: .
+          files: ${{ steps.bake-inputs.outputs.files }}
+          targets: |
+            ostree-rootfs
+            ostree-sd-image
+          provenance: false
+          set: |
+            ostree-rootfs.cache-from=type=gha,scope=ostree-rootfs-arm64
+            ostree-rootfs.cache-to=type=gha,scope=ostree-rootfs-arm64,mode=max
+            ostree-sd-image.cache-from=type=gha,scope=ostree-sd-image-arm64
+            ostree-sd-image.cache-to=type=gha,scope=ostree-sd-image-arm64,mode=max
+      - name: Validate compressed image
+        if: inputs.components_only != true
+        run: xz --test out/raspberry-pi-3/ostree-sd-image/nulix-os.img.xz
+      - name: Upload OS image
+        if: inputs.components_only != true
+        uses: actions/upload-artifact@v7
+        with:
+          name: nulix-os.img.xz
+          path: out/raspberry-pi-3/ostree-sd-image/nulix-os.img.xz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save component digest pins
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: raspberry-pi-3-machine-assets
+          path: |
+            machine-assets.lock.json
+            hosted-machine-assets.hcl
+            builder-image.lock.json
+          retention-days: 30
+      - name: Open component digest update for review
+        if: env.PUBLISH == 'true' && inputs.channel != 'dev'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_BRANCH: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          if git diff --quiet -- machine-assets.lock.json hosted-machine-assets.hcl builder-image.lock.json && test -z "$(git ls-files --others --exclude-standard -- machine-assets.lock.json hosted-machine-assets.hcl builder-image.lock.json)"; then
+            echo 'Component pins are already current.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          branch="foundation-assets/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git checkout -b "$branch"
+          git add machine-assets.lock.json hosted-machine-assets.hcl builder-image.lock.json
+          git commit -m 'build: pin prebuilt Raspberry Pi 3 foundation components'
+          git push origin "$branch"
+          if ! gh pr create --base "$BASE_BRANCH" --head "$branch" --title 'Pin prebuilt Raspberry Pi 3 foundation components' --body 'Pins the published Rootfs Base, kernel with matching modules and DTBs, bootloader, firmware and initramfs by machine-scoped, versioned GHCR digest. The SD image was built using these exact digests. Merge after review to record the component composition; later OS builds reuse these inputs.'; then
+            echo '::warning::Images and digest-pin branch were published. Automatic PR creation is unavailable; open the PR manually using the workflow summary.'
+            compare_url="$SERVER_URL/$REPOSITORY/compare/$BASE_BRANCH...$branch?expand=1"
+            printf '\n### Manual review needed\n\nImages are published. [Create the digest-pin pull request](%s), then review and merge it before releasing the foundation.\n' "$compare_url" >> "$GITHUB_STEP_SUMMARY"
+          fi
