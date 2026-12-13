@@ -74,11 +74,10 @@ COPY openrc/tmpfiles.initd $ROOTFS/etc/init.d/tmpfiles
 COPY openrc/resize-rootfs.initd $ROOTFS/etc/init.d/resize-rootfs
 COPY openrc/touch-ostree.initd $ROOTFS/etc/init.d/touch-ostree
 
-# Public agent only: per-device keys are generated on the device at enrollment.
-COPY nulix-agent/nulix-agent.py $ROOTFS/usr/libexec/nulix-agent.py
-COPY nulix-agent/nulix-agent.openrc $ROOTFS/etc/init.d/nulix-agent
-RUN chmod 755 $ROOTFS/usr/libexec/nulix-agent.py $ROOTFS/etc/init.d/nulix-agent && \
-    ln -s ../libexec/nulix-agent.py $ROOTFS/usr/sbin/nulix-agent
+# nulix-agent: per-device keys are generated on the device at enrollment
+COPY --chmod=0755 nulix-agent/nulix-agent.py $ROOTFS/usr/libexec/nulix-agent.py
+COPY --chmod=0755 nulix-agent/nulix-agent.openrc $ROOTFS/etc/init.d/nulix-agent
+RUN ln -s ../libexec/nulix-agent.py $ROOTFS/usr/sbin/nulix-agent
 
 # make initd scripts executable
 RUN chmod +x $ROOTFS/etc/init.d/tmpfiles && \
@@ -172,9 +171,9 @@ RUN echo "${USER} ALL=(ALL) ALL" > $ROOTFS/etc/sudoers.d/nulix && \
 RUN grep -q "$SERIAL_PORT" $ROOTFS/etc/securetty || echo "$SERIAL_PORT" >> $ROOTFS/etc/securetty
 
 # cleanups
-COPY files/issue.in $ROOTFS/etc/issue
-COPY files/setup_env.sh $ROOTFS/etc/profile.d/
-COPY files/panic.conf $ROOTFS/etc/sysctl.d/99-panic.conf
+COPY --chmod=0644 files/issue.in $ROOTFS/etc/issue
+COPY --chmod=0644 files/setup_env.sh $ROOTFS/etc/profile.d/
+COPY --chmod=0644 files/panic.conf $ROOTFS/etc/sysctl.d/99-panic.conf
 RUN sed -i "s/x.y.z/$DISTRO_VERSION/" $ROOTFS/etc/issue
 RUN sed -i "s/^#RESOLV_CONF=\"\/tmp/RESOLV_CONF=\"\/run/" $ROOTFS/etc/udhcpc/udhcpc.conf
 RUN printf "" > $ROOTFS/etc/motd
@@ -305,7 +304,7 @@ RUN mkdir -p "$ROOTFS/var/rootdirs" && \
 RUN rm -rf $ROOTFS/usr/local && \
     ln -sf ../var/usrlocal $ROOTFS/usr/local
 
-# Build-time SBOM is part of the immutable OSTree tree.
+# build-time SBOM is part of the immutable OSTree tree
 COPY nulix-agent/build-sbom.py /tmp/build-sbom.py
 RUN python3 /tmp/build-sbom.py "$ROOTFS" "$(ls $ROOTFS/usr/lib/modules | head -n 1)" && \
     cp "$ROOTFS/usr/share/nulix/sbom.spdx.json" /out/sbom.spdx.json
