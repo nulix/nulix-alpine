@@ -42,7 +42,7 @@ concurrency:
 jobs:
   build:
     name: Build Raspberry Pi 3 image
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
 
     steps:
