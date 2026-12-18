@@ -27,7 +27,7 @@ jobs:
   image:
     if: github.ref == 'refs/heads/main'
     name: ${{ inputs.operation }} · ${{ inputs.request_id }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, nulix-image]
     timeout-minutes: 150
     env:
       NULIX_IMAGE_PLATFORM: ${{ vars.NULIX_IMAGE_PLATFORM_URL || 'https://platform.nulix.io' }}

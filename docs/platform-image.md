@@ -11,7 +11,7 @@ executor bundle from the platform. That executor consumes the pinned
 and uploads them directly to platform storage. It does not publish components.
 
 Both operations use your self-hosted Linux x86-64 runner, selected by the
-`self-hosted`, `Linux`, and `X64` labels. OS assembly enables ARM64 binfmt/QEMU
+`self-hosted`, `Linux`, `X64`, and `nulix-image` labels. OS assembly enables ARM64 binfmt/QEMU
 before creating the Buildx builder and checks that ARM64 containers execute.
 The ARM64 image-building recipe uses libguestfs with software emulation (TCG),
 since an x86-64 host cannot use KVM acceleration for ARM64 guests. This path is
