@@ -61,7 +61,7 @@ def main():
     if not isinstance(token, str) or len(token) > 20000:
         raise ValueError('Invalid workflow token')
     print('::add-mask::' + token, flush=True)
-    request = urllib.request.Request(origin + '/api/internal/os-image?' + urllib.parse.urlencode({'request_id': request_id}), headers={'Authorization': 'Bearer ' + token})
+    request = urllib.request.Request(origin + '/api/internal/os-image?' + urllib.parse.urlencode({'request_id': request_id}), headers={'Authorization': 'Bearer ' + token, 'User-Agent': 'NULIX-Image-Runner/1'})
     with urllib.request.urlopen(request, timeout=30) as response:
         raw = response.read(2000001)
         if len(raw) > 2000000:
