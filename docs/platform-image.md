@@ -13,9 +13,11 @@ and uploads them directly to platform storage. It does not publish components.
 Both operations use your self-hosted Linux x86-64 runner, selected by the
 `self-hosted`, `Linux`, `X64`, and `nulix-image` labels. OS assembly enables ARM64 binfmt/QEMU
 before creating the Buildx builder and checks that ARM64 containers execute.
-The ARM64 image-building recipe uses libguestfs with software emulation (TCG),
-since an x86-64 host cannot use KVM acceleration for ARM64 guests. This path is
-slower than native ARM64 and requires an end-to-end run on your runner.
+Disk-image assembly uses a native x86-64 tooling target built from the pinned
+recipe's existing builder Dockerfile. Its Buildx state is retained across runs,
+so tooling installation is cached. This avoids running an ARM64 libguestfs
+appliance through nested emulation. Rootfs customization still executes ARM64
+programs under binfmt/QEMU.
 Provisioning uses native mtools and XZ and skips QEMU and Buildx setup.
 
 The runner needs Docker/Buildx, Python 3, Git, and passwordless sudo for installing
