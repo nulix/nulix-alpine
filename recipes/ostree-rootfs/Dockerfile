@@ -148,10 +148,12 @@ RUN mv $ROOTFS/sbin/poweroff.in $ROOTFS/sbin/poweroff && \
     chmod +x $ROOTFS/sbin/reboot
 
 # ------------------------
-# Link init
+# Init
 # ------------------------
-RUN cd $ROOTFS/sbin && \
-    ln -sf openrc-init init
+# OpenRC 0.64.3 opens its shutdown FIFO before sysinit creates /run/openrc.
+# Use a wrapper until Alpine ships an OpenRC with upstream commit 6e78509c.
+RUN rm -f $ROOTFS/sbin/init
+COPY --chmod=0755 openrc/init.in $ROOTFS/sbin/init
 
 # openrc-init does not use /etc/inittab
 RUN rm $ROOTFS/etc/inittab

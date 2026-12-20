@@ -1,0 +1,9 @@
+#!/bin/sh
+# Work around OpenRC 0.64.3 opening /run/openrc/init.ctl before sysinit has
+# created /run/openrc. Remove once Alpine ships an OpenRC with upstream commit
+# 6e78509c ("Revert openrc-init: create fifo before executing runlevels").
+if ! grep -qs ' /run ' /proc/mounts; then
+    mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run || exit 1
+fi
+mkdir -p /run/openrc
+exec /sbin/openrc-init "$@"
