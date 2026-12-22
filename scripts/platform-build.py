@@ -284,7 +284,6 @@ def prepare(project, job, parent=None, builder=None, native=False):
         '--set', 'ostree-rootfs.args.OSTREE_MESSAGE=' + message,
         '--set', 'ostree-rootfs.args.OSTREE_BRANCHNAME=stable/' + machine,
         '--set', 'ostree-rootfs.args.DISTRO_VERSION=' + version,
-        '--set', 'ostree-rootfs.args.USER=nulix',
         '--set', 'ostree-sd-image.args.OSTREE_BRANCHNAME=stable/' + machine,
     ]
     if parent_commit:

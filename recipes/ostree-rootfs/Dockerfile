@@ -13,7 +13,6 @@ ARG BOOT_DEV_PART
 ARG UBOOT_ENV_SIZE
 ARG PACKAGES=""
 ARG USER="nulix"
-ARG SSH_PUBLIC_KEY=""
 ARG OSTREE_BRANCHNAME="stable/$MACHINE_NAME"
 ARG DISTRO_VERSION="unknown"
 ARG NULIX_EXTRA_PACKAGES=""
@@ -188,25 +187,20 @@ RUN printf "" > $ROOTFS/etc/fstab
 # SSH setup
 RUN echo "PermitRootLogin no" > $ROOTFS/etc/ssh/sshd_config.d/sshd.conf && \
     echo "PasswordAuthentication no" >> $ROOTFS/etc/ssh/sshd_config.d/sshd.conf
-RUN if [ -n "$SSH_PUBLIC_KEY" ]; then \
-        mkdir -p $ROOTFS/home/${USER}/.ssh && \
-        echo "$SSH_PUBLIC_KEY" > $ROOTFS/home/${USER}/.ssh/authorized_keys && \
-        chmod 600 $ROOTFS/home/${USER}/.ssh/authorized_keys; \
-    fi
 
 # platform profile data (never shell code)
 COPY nulix-profile/ /tmp/nulix-profile/
 RUN if [ -f /tmp/nulix-profile/profile.json ]; then \
         mkdir -p "$ROOTFS/usr/share/nulix" && \
         cp /tmp/nulix-profile/profile.json "$ROOTFS/usr/share/nulix/build-profile.json" && \
+        printf "KbdInteractiveAuthentication no\n" >> "$ROOTFS/etc/ssh/sshd_config.d/sshd.conf" && \
         if [ -f /tmp/nulix-profile/authorized_keys ]; then \
             cp /tmp/nulix-profile/authorized_keys "$ROOTFS/usr/share/nulix/authorized_keys" && \
             chmod 644 "$ROOTFS/usr/share/nulix/authorized_keys" && \
             printf "Match User ${USER}\n  AuthorizedKeysFile /usr/share/nulix/authorized_keys\n" >> "$ROOTFS/etc/ssh/sshd_config.d/sshd.conf"; \
         else \
-            rm -f "$ROOTFS/home/${USER}/.ssh/authorized_keys" "$ROOTFS/etc/runlevels/default/sshd"; \
-        fi && \
-        printf "KbdInteractiveAuthentication no\n" >> "$ROOTFS/etc/ssh/sshd_config.d/sshd.conf"; \
+            rm -f "$ROOTFS/etc/runlevels/default/sshd"; \
+        fi; \
     fi
 
 # package manifest

@@ -29,7 +29,6 @@ class PlatformImageTests(unittest.TestCase):
             if change == 'path': bundle['files'][0]['name'] = '../runner.py'
             if change == 'duplicate':
                 bundle['files'].append(dict(bundle['files'][0]))
-                bundle['schemaVersion'] = 1
             if change == 'checksum': bundle['files'][0]['sha256'] = 'a' * 64
             if change == 'base64': bundle['files'][0]['content'] = 'not base64'
             if change == 'schema': bundle['schemaVersion'] = 2
