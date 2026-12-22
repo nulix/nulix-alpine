@@ -15,7 +15,6 @@ start() {
 	mkdir -p /var/empty; chmod 755 /var/empty
 	mkdir -p /var/rootdirs; chmod 755 /var/rootdirs
 	mkdir -p /var/rootdirs/opt; chmod 755 /var/rootdirs/opt
-	mkdir -p /var/rootdirs/home/nulix; chown nulix:nulix /var/rootdirs/home/nulix; chmod 750 /var/rootdirs/home/nulix
 	mkdir -p /var/rootdirs/mnt; chmod 755 /var/rootdirs/mnt
 	mkdir -p /var/rootdirs/media; chmod 755 /var/rootdirs/media
 	mkdir -p /var/rootdirs/srv; chmod 755 /var/rootdirs/srv

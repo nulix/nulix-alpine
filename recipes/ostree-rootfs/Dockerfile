@@ -322,6 +322,9 @@ RUN mkdir -p "$ROOTFS/var/rootdirs" && \
     fi && \
     ln -sf var/roothome "$ROOTFS/root"
 
+# The account home already exists under /var/rootdirs; keep it private.
+RUN chmod 750 "$ROOTFS/var/rootdirs/home/nulix"
+
 # ----------------------
 # usr/local handling
 # ----------------------
