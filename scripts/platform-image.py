@@ -17,8 +17,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-FILES = {'runner.py', 'component-assets.py', 'resolve-machine-assets.py',
-         'resolve-builder-image.py', 'nulix-agent.py'}
+FILES = {'runner.py'}
 
 
 def validate_bundle(value, destination):

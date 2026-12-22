@@ -16,6 +16,9 @@ ARG USER="nulix"
 ARG SSH_PUBLIC_KEY=""
 ARG OSTREE_BRANCHNAME="stable/$MACHINE_NAME"
 ARG DISTRO_VERSION="unknown"
+ARG NULIX_EXTRA_PACKAGES=""
+ARG OSTREE_MESSAGE="NULIX OS"
+ARG NULIX_PARENT_COMMIT=""
 
 ENV ROOTFS="/rootfs"
 
@@ -41,7 +44,7 @@ RUN apk add --no-cache \
     --root $ROOTFS \
     --initdb \
     busybox ostree util-linux python3 openssl ca-certificates \
-    $(echo "$PACKAGES" | tr ',' ' ') \
+    $(echo "$PACKAGES,$NULIX_EXTRA_PACKAGES" | tr ',' ' ') \
     $( \
         if [ "$MACHINE_VIRT" = "docker" ]; then \
             echo "docker-engine docker-cli docker-openrc docker-compose"; \
@@ -191,6 +194,21 @@ RUN if [ -n "$SSH_PUBLIC_KEY" ]; then \
         chmod 600 $ROOTFS/home/${USER}/.ssh/authorized_keys; \
     fi
 
+# platform profile data (never shell code)
+COPY nulix-profile/ /tmp/nulix-profile/
+RUN if [ -f /tmp/nulix-profile/profile.json ]; then \
+        mkdir -p "$ROOTFS/usr/share/nulix" && \
+        cp /tmp/nulix-profile/profile.json "$ROOTFS/usr/share/nulix/build-profile.json" && \
+        if [ -f /tmp/nulix-profile/authorized_keys ]; then \
+            cp /tmp/nulix-profile/authorized_keys "$ROOTFS/usr/share/nulix/authorized_keys" && \
+            chmod 644 "$ROOTFS/usr/share/nulix/authorized_keys" && \
+            printf "Match User ${USER}\n  AuthorizedKeysFile /usr/share/nulix/authorized_keys\n" >> "$ROOTFS/etc/ssh/sshd_config.d/sshd.conf"; \
+        else \
+            rm -f "$ROOTFS/home/${USER}/.ssh/authorized_keys" "$ROOTFS/etc/runlevels/default/sshd"; \
+        fi && \
+        printf "KbdInteractiveAuthentication no\n" >> "$ROOTFS/etc/ssh/sshd_config.d/sshd.conf"; \
+    fi
+
 # package manifest
 RUN mkdir -p /out  && \
     apk --root $ROOTFS info -vv > /out/package.manifest
@@ -278,6 +296,9 @@ RUN ln -sf /run/resolv.conf $ROOTFS/usr/etc/resolv.conf
 RUN mkdir -p $ROOTFS/usr/share/sota && \
     echo -n "${OSTREE_BRANCHNAME}" > $ROOTFS/usr/share/sota/branchname
 
+RUN mkdir -p $ROOTFS/usr/share/nulix && \
+    printf "%s\n" "$DISTRO_VERSION" > $ROOTFS/usr/share/nulix/os-version
+
 # ----------------------
 # Rootdirs layout
 # ----------------------
@@ -318,8 +339,15 @@ RUN python3 /tmp/build-sbom.py "$ROOTFS" "$(ls $ROOTFS/usr/lib/modules | head -n
 RUN rm -rf $ROOTFS/dev $ROOTFS/proc $ROOTFS/sys $ROOTFS/run && \
     mkdir -p $ROOTFS/dev $ROOTFS/proc $ROOTFS/sys $ROOTFS/run
 
-# init empty repo if needed
+# seed the previous OSTree repository when requested
 RUN mkdir -p /out/ostree-repo
+COPY nulix-parent/ /out/ostree-repo/
+RUN rm -f /out/ostree-repo/.gitkeep && \
+    if [ -n "$NULIX_PARENT_COMMIT" ]; then \
+        ostree --repo=/out/ostree-repo refs --force --create="$OSTREE_BRANCHNAME" "$NULIX_PARENT_COMMIT"; \
+    fi
+
+# init empty repo if needed
 RUN if ! ostree --repo=/out/ostree-repo refs 2>&1 > /dev/null; then \
         echo "creating new ostree repo..."; \
         ostree --repo=/out/ostree-repo init --mode=archive-z2; \
@@ -333,7 +361,7 @@ RUN ostree_commit_hash=$(ostree --repo=/out/ostree-repo commit \
         --tree=dir=$ROOTFS \
         --skip-if-unchanged \
         --branch=$OSTREE_BRANCHNAME \
-        --subject="NULIX OS" \
+        --subject="$OSTREE_MESSAGE" \
         --body="Version $DISTRO_VERSION" \
         --add-metadata-string=version="$DISTRO_VERSION" \
         ${EXTRA_OSTREE_COMMIT}) && \

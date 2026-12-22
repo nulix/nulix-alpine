@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """NULIX enrollment/check-in agent. Private keys never leave this device."""
+FLEET_ENROLLMENT_PROTOCOL = 1
 import argparse
 from datetime import datetime, timezone
 import ipaddress
@@ -21,6 +22,7 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -72,7 +74,9 @@ def endpoint(value):
 
 def bootstrap(file):
     data = read_json(file)
-    if data.get("schemaVersion") != 1 or not UUID.fullmatch(data.get("deviceId", "")) or not re.fullmatch(r"nulix_enroll_[a-zA-Z0-9_-]{43}", data.get("token", "")):
+    fleet = data.get("schemaVersion") == 2
+    valid = (UUID.fullmatch(data.get("batchId", "")) and UUID.fullmatch(data.get("fleetId", "")) and re.fullmatch(r"nulix_batch_[a-zA-Z0-9_-]{43}", data.get("token", ""))) if fleet else (data.get("schemaVersion") == 1 and UUID.fullmatch(data.get("deviceId", "")) and re.fullmatch(r"nulix_enroll_[a-zA-Z0-9_-]{43}", data.get("token", "")))
+    if not valid:
         raise AgentError("Invalid enrollment configuration")
     data["endpoint"] = endpoint(data.get("endpoint"))
     ca = data.get("caCertificate")
@@ -134,6 +138,23 @@ def enroll(state, file):
     data = bootstrap(file)
     current = active(state)
     token_hash = hashlib.sha256(data["token"].encode()).hexdigest()
+    if data.get("schemaVersion") == 2:
+        marker = state / "pending" / "request.json"
+        saved = read_json(marker) if marker.exists() else {}
+        if current:
+            if current[0].get("enrollmentHash") != token_hash:
+                raise AgentError("This installation is already enrolled; use a freshly flashed image for another fleet")
+            data["deviceId"] = current[0]["deviceId"]
+        elif saved.get("tokenHash") == token_hash and UUID.fullmatch(saved.get("deviceId", "")):
+            data["deviceId"] = saved["deviceId"]
+        else:
+            data["deviceId"] = str(uuid.uuid4())
+            pending = private_dir(state / "pending")
+            for child in pending.iterdir():
+                if child.is_symlink() or not child.is_file():
+                    raise AgentError("Unexpected file in pending identity directory")
+                child.unlink()
+            write_private(pending / "request.json", json.dumps({"tokenHash": token_hash, "deviceId": data["deviceId"]}))
     if current and current[0]["deviceId"] != data["deviceId"]:
         raise AgentError("This installation belongs to another device; use a fresh state directory to reprovision it")
     if current and current[0].get("enrollmentHash") == token_hash:
@@ -152,7 +173,11 @@ def enroll(state, file):
     if not (pending / "client.csr").exists():
         command(["openssl", "req", "-new", "-sha256", "-key", str(pending / "client.key"), "-subj", "/CN=" + data["deviceId"], "-config", "/dev/null", "-out", str(pending / "client.csr")])
     write_private(marker, json.dumps({"tokenHash": token_hash, "deviceId": data["deviceId"]}))
-    result = post(data, "/enroll", {"deviceId": data["deviceId"], "token": data["token"], "csr": (pending / "client.csr").read_text()})
+    body = {"deviceId": data["deviceId"], "token": data["token"], "csr": (pending / "client.csr").read_text()}
+    if data.get("schemaVersion") == 2:
+        body["batchId"] = data["batchId"]
+        body["machine"] = read_optional("/proc/device-tree/model")
+    result = post(data, "/enroll", body)
     certificate = result.get("certificate", "")
     if result.get("deviceId") != data["deviceId"] or not isinstance(certificate, str) or len(certificate) > 16000:
         raise AgentError("Platform returned an unexpected device identity")

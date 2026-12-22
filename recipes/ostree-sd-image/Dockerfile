@@ -16,6 +16,7 @@
 FROM builder AS build
 
 WORKDIR /work
+ENV LIBGUESTFS_BACKEND=direct LIBGUESTFS_BACKEND_SETTINGS=force_tcg
 
 # ------------------------
 # Import artifacts from Bake targets
