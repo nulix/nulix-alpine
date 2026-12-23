@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 2,
+  "machine": "raspberry-pi-3",
+  "sourceCommit": "a856b27764caed928f67ddf260588717c96e6b36",
+  "inputsSha256": "a0a858d8f2e23faa8f914ce801727efc7f2afd1ddef29127d6eb8c6580df8b01",
+  "componentInputs": {
+    "rootfs-base": "927c9193b82e74b43ba96994ec9ef368fa9e6c64b84ac23432bb67b607818468",
+    "linux-kernel": "23c6ab0c171d5b6a66149338fb9555e4f14f746a2a720e6e0391d6c7a025b800",
+    "u-boot": "20853786d66389de181c91252963d7861e58ea93ef1704b8844692430bec3060",
+    "firmware": "e9882e818c4b7caec2104725cbc2cb01bcc913c3e0c18b4be25b70fb2b81b43e",
+    "ostree-initramfs": "60967c01ce850a98a663bd7e0d42526a321d28b778de730f1f5fb71d89a16a8d"
+  },
+  "componentVersions": {
+    "rootfs-base": {
+      "version": "3.25.0",
+      "line": "3.25"
+    },
+    "linux-kernel": {
+      "version": "6.18.67",
+      "line": "6.18",
+      "sourceRevision": "7b0090ac2e6ef164e94320a1a8e1617f542510f7"
+    },
+    "u-boot": {
+      "version": "2027.01-rc4",
+      "line": "2027.01-rc4",
+      "sourceRevision": "496cb67596cf83a0c75a9ccf138c6fb4069c730f"
+    },
+    "firmware": {
+      "version": "2026.05.18-c3948a1826c8",
+      "line": "2026.05",
+      "sourceRevision": "c3948a1826c8fd56c5068f5554954a99007b7359"
+    },
+    "ostree-initramfs": {
+      "version": "1.0.0",
+      "line": "1.0"
+    }
+  },
+  "components": {
+    "rootfs-base": "ghcr.io/nulix/nulix-alpine/rootfs-base/alpine@sha256:2f510ffae0d264ff0cb3d3fd3265cacf7317d5cbafa6f37a476557809dfcc6b6",
+    "linux-kernel": "ghcr.io/nulix/nulix-alpine/raspberry-pi-3/linux-kernel@sha256:18d314ac5862bcbc951193489744936a2bfeecd3d3641379aad31362b297f7c8",
+    "u-boot": "ghcr.io/nulix/nulix-alpine/raspberry-pi-3/u-boot@sha256:9c28e95bbdfc681e63458771cfeceb6d77044e60fa2ba200b6b20dd32712284d",
+    "firmware": "ghcr.io/nulix/nulix-alpine/raspberry-pi-3/firmware@sha256:dae0f5e26b541cb64e1c950592464c7c40bbe036fdec6dddfcd5d90274368a47",
+    "ostree-initramfs": "ghcr.io/nulix/nulix-alpine/ostree-initramfs@sha256:15a36ef556c2b7744de7dbb49b8cf3d430688ff0ea12032c30adbd569a88a4ef"
+  }
+}
