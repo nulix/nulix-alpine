@@ -16,19 +16,17 @@ executor bundle from the platform. That executor consumes the pinned
 `nulix-alpine` recipe and OCI composition, verifies the image/OSTree artifacts,
 and uploads them directly to platform storage. It does not publish components.
 
-Both operations use your self-hosted Linux x86-64 runner, selected by the
-`self-hosted`, `Linux`, `X64`, and `nulix-image` labels. OS assembly enables ARM64 binfmt/QEMU
-before creating the Buildx builder and checks that ARM64 containers execute.
-Disk-image assembly uses a native x86-64 tooling target built from the pinned
-recipe's existing builder Dockerfile. Its Buildx state is retained across runs,
-so tooling installation is cached. This avoids running an ARM64 libguestfs
-appliance through nested emulation. Rootfs customization still executes ARM64
-programs under binfmt/QEMU.
-Provisioning uses native mtools and XZ and skips QEMU and Buildx setup.
+Both operations run on GitHub-hosted `ubuntu-24.04-arm` runners. GitHub
+provides standard ARM64 hosted runners (4 vCPU, 16 GB RAM, 14 GB SSD) free and
+unlimited for public repositories; private repositories draw from the plan's
+included minutes or billing. No self-hosted runner registration, ARM64 binfmt
+registration, or QEMU emulation is required.
 
-The runner needs Docker/Buildx, Python 3, Git, and passwordless sudo for installing
-OSTree, mtools, and XZ. QEMU setup also requires Docker privileged-container
-support for registering binfmt interpreters.
+OS assembly builds and runs ARM64 containers natively. The hosted runner image
+provides Docker, Buildx, Python 3, Git, and passwordless sudo; the workflow
+installs OSTree, mtools, and XZ with apt. Disk-image assembly uses the pinned
+foundation's reviewed recipe on native ARM64. Provisioning images use native
+mtools and XZ and skip Buildx setup.
 
 The platform requires an Actions-write credential for workflow dispatch. The
 workflow requires only `contents: read` and `id-token: write`; do not configure
