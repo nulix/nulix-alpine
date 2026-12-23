@@ -4,6 +4,12 @@
 triggered by the NULIX platform. It supports `build-os` and `provision-image` with
 only a validated request UUID and operation as inputs.
 
+The recipe, component composition, Docker Bake targets, native SD-image assembly,
+and build scripts live in this repository. The platform owns authentication,
+queues, leases, artifact verification, signed storage access, logs, and the
+checksummed protocol executor bundle it serves to this workflow. See the
+[OS image build architecture](https://github.com/nulix/platform/blob/main/docs/os-build-architecture.md).
+
 The workflow checks out this repository's small `scripts/platform-image.py`
 adapter, obtains a short-lived GitHub OIDC token, and downloads a verified
 executor bundle from the platform. That executor consumes the pinned
