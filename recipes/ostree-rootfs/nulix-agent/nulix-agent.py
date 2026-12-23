@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 UUID = re.compile(r"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 SHA = re.compile(r"^[a-f0-9]{64}$")
 STOP = False
@@ -272,6 +272,55 @@ def deployment_report(state):
             except BlockingIOError:
                 pass
     return report
+
+def deployments_from_status(status):
+    deployments = []
+    for line in status.splitlines():
+        match = re.fullmatch(r"([* ]) (\S+) ([a-f0-9]{64})\.(\d+)(.*)", line)
+        if match:
+            marker, osname, commit, serial, state = match.groups()
+            deployments.append({"booted": marker == "*", "osname": osname, "commit": commit, "serial": int(serial), "state": state.strip()})
+    return deployments
+
+def prune_deployments():
+    deployments = deployments_from_status(output(["ostree", "admin", "status"], 15))
+    if len(deployments) <= 2:
+        return []
+    # Only clean up after a normal boot into the newest deployment. Keep the
+    # booted deployment and its rollback; never prune while another deployment
+    # is staged, pending, or the booted one is itself a rollback.
+    if not deployments[0]["booted"] or deployments[0]["state"]:
+        return []
+    if any("(staged)" in row["state"] or "(pending)" in row["state"] or "(finalization locked)" in row["state"] for row in deployments):
+        return []
+    removed = []
+    for index in range(len(deployments) - 1, 1, -1):
+        output(["ostree", "admin", "undeploy", str(index)], 30)
+        removed.append(deployments[index]["commit"])
+    return removed
+
+def maintain_deployments(state):
+    boot_id = read_optional("/proc/sys/kernel/random/boot_id", 36)
+    if not boot_id:
+        return
+    marker = state / "deployment-maintenance.json"
+    try:
+        if marker.exists() and read_json(marker).get("bootId") == boot_id:
+            return
+    except (OSError, ValueError, AgentError):
+        pass
+    try:
+        with open(state / "update.lock", "a+") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            removed = prune_deployments()
+            write_private(marker, json.dumps({"bootId": boot_id, "removed": removed}))
+            if removed:
+                print("Removed older OS deployments: " + ", ".join(commit[:12] for commit in removed), flush=True)
+    except (OSError, ValueError, AgentError, subprocess.TimeoutExpired) as error:
+        print("Older OS deployment cleanup deferred: " + str(error), flush=True)
 
 def start_deployment(state, deployment):
     if not isinstance(deployment, dict) or not UUID.fullmatch(deployment.get("id", "")) or not SHA.fullmatch(deployment.get("commit", "")) or not SHA.fullmatch(deployment.get("sha256", "")) or not isinstance(deployment.get("size"), int) or not 0 < deployment["size"] <= 5_000_000_000 or not isinstance(deployment.get("reboot"), bool):
@@ -922,6 +971,7 @@ def checkin(state):
     response = post(data, "/checkin", report, directory)
     if response.get("accepted") is not True or response.get("deviceId") != data["deviceId"]:
         raise AgentError("Check-in was not accepted")
+    maintain_deployments(state)
     if response.get("deployment"):
         start_deployment(state, response["deployment"])
     elif response.get("application"):

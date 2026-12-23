@@ -54,6 +54,45 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result['docker']['status'], 'available')
         self.assertNotIn('secret', json.dumps(result))
 
+    def test_default_boot_prunes_deployments_beyond_active_and_rollback(self):
+        status = '\n'.join([
+            '* nulix ' + 'a'*64 + '.0',
+            '    Version: 2.0.0',
+            '  nulix ' + 'b'*64 + '.0 (rollback)',
+            '    Version: 1.0.0',
+            '  nulix ' + 'c'*64 + '.0',
+            '    Version: 0.9.0',
+            '  nulix ' + 'd'*64 + '.0',
+        ])
+        calls=[]
+        def output(args, *other):
+            calls.append(args)
+            return status if args == ['ostree','admin','status'] else ''
+        with patch.object(agent,'output',side_effect=output):
+            removed=agent.prune_deployments()
+        self.assertEqual(removed,['d'*64,'c'*64])
+        self.assertEqual([row for row in calls if 'undeploy' in row],[['ostree','admin','undeploy','3'],['ostree','admin','undeploy','2']])
+
+    def test_pruning_skips_staged_pending_and_rollback_boots(self):
+        statuses=[
+            '* nulix ' + 'a'*64 + '.0\n  nulix ' + 'b'*64 + '.0 (rollback)\n  nulix ' + 'c'*64 + '.0 (staged)',
+            '* nulix ' + 'a'*64 + '.0 (rollback)\n  nulix ' + 'b'*64 + '.0\n  nulix ' + 'c'*64 + '.0',
+            '  nulix ' + 'a'*64 + '.0\n* nulix ' + 'b'*64 + '.0\n  nulix ' + 'c'*64 + '.0',
+        ]
+        for status in statuses:
+            with patch.object(agent,'output',return_value=status) as output:
+                self.assertEqual(agent.prune_deployments(),[])
+                self.assertFalse(any('undeploy' in call.args[0] for call in output.call_args_list))
+
+    def test_deployment_maintenance_runs_once_per_boot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state=Path(directory)
+            with patch.object(agent,'read_optional',return_value='boot-1'), patch.object(agent,'prune_deployments',return_value=['a'*64]) as prune:
+                agent.maintain_deployments(state)
+                agent.maintain_deployments(state)
+            self.assertEqual(prune.call_count,1)
+            self.assertEqual(json.loads((state/'deployment-maintenance.json').read_text())['bootId'],'boot-1')
+
     def test_deployment_rejects_bad_instruction_without_spawning(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(agent.subprocess, 'Popen') as spawn:
             with self.assertRaises(agent.AgentError):
