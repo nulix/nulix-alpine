@@ -18,7 +18,8 @@ import tarfile
 MACHINES = ('raspberry-pi-3',)
 MIN_VERSION = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$')
 SHA = re.compile(r'^[a-f0-9]{64}$')
-PACKAGES = {'jq', 'git', 'nano', 'tcpdump', 'bind-tools', 'usbutils', 'i2c-tools', 'iperf3'}
+PACKAGE = re.compile(r'^[a-z0-9][a-z0-9+_.-]{0,79}$')
+MAX_PACKAGES = 64
 COMPONENTS = ('linux-kernel', 'u-boot', 'firmware', 'ostree-initramfs')
 REQUIRED_RECIPE = (
     'ARG NULIX_EXTRA_PACKAGES=',
@@ -63,7 +64,7 @@ def configuration(value):
     if value.get('schemaVersion') not in (None, 1):
         raise BuildError('Unsupported build configuration version')
     packages = value.get('packages', [])
-    if not isinstance(packages, list) or len(packages) > len(PACKAGES) or any(not isinstance(item, str) or item not in PACKAGES for item in packages):
+    if not isinstance(packages, list) or len(packages) > MAX_PACKAGES or any(not isinstance(item, str) or not PACKAGE.fullmatch(item) for item in packages):
         raise BuildError('Invalid build packages')
     if value.get('sdCardGb') not in (4, 8, 16, 32, 64):
         raise BuildError('Invalid SD card capacity')

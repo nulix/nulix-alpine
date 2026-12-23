@@ -101,6 +101,7 @@ class PlatformBuildTests(unittest.TestCase):
             self.assertIn('.nulix/builder-image.hcl', args)
             self.assertIn('.nulix/native-image.hcl', args)
             self.assertIn('ostree-rootfs.args.NULIX_EXTRA_PACKAGES=jq,git', args)
+            self.assertEqual(build.configuration({'packages': ['nginx', 'python3-requests'], 'sdCardGb': 8, 'ssh': {'enabled': False}})['packages'], ['nginx', 'python3-requests'])
             self.assertIn('ostree-rootfs.args.NULIX_PARENT_COMMIT=' + 'b' * 64, args)
             self.assertIn('ostree-rootfs.args.OSTREE_MESSAGE=Monthly update', args)
             self.assertIn('ostree-rootfs.args.DISTRO_VERSION=1.2.3', args)
@@ -145,7 +146,7 @@ class PlatformBuildTests(unittest.TestCase):
                 build.prepare(root, job())
             recipe.write_text(DOCKERFILE)
             for change in ({'machine': 'other'}, {'version': '1'}, {'message': 'bad\nmessage'},
-                           {'configuration': {'packages': ['evil'], 'sdCardGb': 8, 'ssh': {'enabled': False}}}):
+                           {'configuration': {'packages': ['bad package'], 'sdCardGb': 8, 'ssh': {'enabled': False}}}):
                 with self.assertRaises(build.BuildError):
                     build.prepare(root, {**job(), **change})
             (root / 'recipes/ostree-rootfs/nulix-agent/nulix-agent.py').write_text(AGENT.replace('= 1', '= 0'))
