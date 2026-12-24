@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 UUID = re.compile(r"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 SHA = re.compile(r"^[a-f0-9]{64}$")
 STOP = False
@@ -995,6 +995,7 @@ def main(argv=None):
     parser.add_argument("--state-dir", default="/var/lib/nulix")
     parser.add_argument("--config", help="One-device enrollment JSON; removed after successful enrollment")
     parser.add_argument("--bootstrap", default="/mnt/boot/nulix-enrollment.json")
+    parser.add_argument("--version", action="version", version=f"nulix-agent {VERSION}")
     parser.add_argument("--deployment-file", help=argparse.SUPPRESS)
     parser.add_argument("--application-file", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)

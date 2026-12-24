@@ -25,6 +25,13 @@ class AgentTests(unittest.TestCase):
                     tar.addfile(member, io.BytesIO(content))
         return file
 
+    def test_cli_version_reports_agent_version(self):
+        out = io.StringIO()
+        with patch('sys.stdout', out), self.assertRaises(SystemExit) as result:
+            agent.main(['--version'])
+        self.assertEqual(result.exception.code, 0)
+        self.assertEqual(out.getvalue().strip(), 'nulix-agent ' + agent.VERSION)
+
     def test_archive_cannot_escape_or_write_symlinks(self):
         for name, kind in [('ostree-repo/../../escape', 'file'), ('/tmp/escape', 'file'), ('ostree-repo/objects/aa/link', 'link')]:
             with tempfile.TemporaryDirectory() as directory:
