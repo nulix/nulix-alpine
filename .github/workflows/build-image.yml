@@ -1,4 +1,5 @@
-name: Build platform image
+name: Build platform OTA update
+run-name: ${{ inputs.operation == 'provision-image' && 'Build platform provisioning image' || 'Build platform OTA update' }}
 
 on:
   workflow_dispatch:
@@ -26,7 +27,7 @@ concurrency:
 jobs:
   image:
     if: github.ref == 'refs/heads/main'
-    name: ${{ inputs.operation }} · ${{ inputs.request_id }}
+    name: ${{ inputs.operation == 'provision-image' && 'Build platform provisioning image' || 'Build platform OTA update' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     env:

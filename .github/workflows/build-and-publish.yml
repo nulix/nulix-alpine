@@ -1,4 +1,4 @@
-name: Build and publish image
+name: Build and publish OCI components to GHCR
 
 on:
   push:
@@ -51,7 +51,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build and publish Raspberry Pi 3 image
+    name: Build and publish OCI components to GHCR
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     permissions:
