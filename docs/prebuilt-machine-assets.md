@@ -68,12 +68,23 @@ stable pin update.
 
 ## Release metadata and local use
 
-`machines/raspberry-pi-3.components.json` records full versions, release families,
-and upstream revisions. Update it together with source pins in the machine Bake
-file. Alpine's recorded version must match `ALPINE_VERSION`. `DISTRO_VERSION` is
-the separate NULIX OS version used in the login banner and OSTree commit metadata.
-For the initramfs, bump its version when boot behavior changes. Firmware versions
-use a commit date and source prefix because upstream has no semantic release.
+Component release metadata lives in the Bake files themselves, alongside the
+pinned source revisions. Each component target passes its version and upstream
+branch/tag through Bake `args`:
+
+- `ALPINE_VERSION` — Alpine release family is derived from the version
+- `KERNEL_BRANCH` — kernel version is read from the pinned `KERNEL_REV` Makefile
+- `UBOOT_BRANCH` — U-Boot version is read from the pinned `UBOOT_REV` Makefile
+- `FIRMWARE_BRANCH` — used as the firmware version when pinned to a release tag
+- `INITRAMFS_VERSION` — release family is derived from the version
+
+`scripts/machine-assets.py` reads the args from `docker buildx bake --print`.
+Kernel and U-Boot versions come from that commit's Makefile, so changing either
+source revision requires updating the matching metadata and publishing fresh
+components. Firmware `1.20260915` is the upstream release tag and commit
+`6f0881cb…`. `DISTRO_VERSION` is the separate NULIX OS version used in the login
+banner and OSTree commit metadata. For the initramfs, bump its version when boot
+behavior changes.
 
 Inspect versions without building:
 

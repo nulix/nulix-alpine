@@ -2,6 +2,10 @@ variable "ALPINE_VERSION" {
   default = "3.25.0"
 }
 
+variable "INITRAMFS_VERSION" {
+  default = "1.0.0"
+}
+
 variable "DISTRO_VERSION" {
   default = "1.0.0"
 }
@@ -63,6 +67,7 @@ target "ostree-initramfs" {
 
   args = {
     MACHINE_ARCH = "${MACHINE_ARCH}"
+    INITRAMFS_VERSION = "${INITRAMFS_VERSION}"
   }
 
   output = ["type=local,dest=./out/${MACHINE_NAME}/ostree-initramfs"]

@@ -198,13 +198,19 @@ class VersionedPublicationTests(unittest.TestCase):
 
     def test_versions_validate_the_machine_architecture_and_pinned_sources(self):
         versions=self.versions()
-        plan={'rootfs-base':{'args':{'ALPINE_VERSION':'3.22.2'}},'linux-kernel':{'args':{'MACHINE_ARCH':'arm64','KERNEL_REV':'1'*40}},'u-boot':{'args':{'UBOOT_REV':'2'*40}},'firmware':{'args':{'MACHINE_NAME':assets.MACHINE,'FIRMWARE_REV':'3'*40}},'ostree-initramfs':{}}
-        with tempfile.TemporaryDirectory() as directory,patch.object(assets,'ROOT',Path(directory)),patch.object(assets,'run',return_value=json.dumps({'target':plan})):
-            folder=assets.ROOT/'machines';folder.mkdir();file=folder/(assets.MACHINE+'.components.json')
-            file.write_text(json.dumps({'schemaVersion':1,'machine':assets.MACHINE,'components':versions}))
+        plan={
+            'rootfs-base':{'args':{'ALPINE_VERSION':'3.22.2'}},
+            'linux-kernel':{'args':{'KERNEL_REPO':'https://github.com/raspberrypi/linux.git','MACHINE_ARCH':'arm64','KERNEL_REV':'1'*40,'KERNEL_BRANCH':'rpi-6.12.y'}},
+            'u-boot':{'args':{'UBOOT_REPO':'https://github.com/u-boot/u-boot.git','UBOOT_REV':'2'*40,'UBOOT_BRANCH':'v2025.10'}},
+            'firmware':{'args':{'MACHINE_NAME':assets.MACHINE,'FIRMWARE_REV':'3'*40,'FIRMWARE_BRANCH':'2025.12.17-abcdef123456'}},
+            'ostree-initramfs':{'args':{'INITRAMFS_VERSION':'1.0.0'}},
+        }
+        with tempfile.TemporaryDirectory() as directory,patch.object(assets,'ROOT',Path(directory)),patch.object(assets,'run',side_effect=lambda *a,**k:json.dumps({'target':plan})),patch.object(assets,'source_makefile_version',side_effect=lambda repo,rev:'2025.10' if 'u-boot' in repo else '6.12.62'):
             self.assertEqual(assets.release_versions(),versions)
-            versions['linux-kernel']['sourceRevision']='9'*40;file.write_text(json.dumps({'schemaVersion':1,'machine':assets.MACHINE,'components':versions}))
+            plan['linux-kernel']['args']['KERNEL_REV']='not-a-sha'
             with self.assertRaisesRegex(ValueError,'pinned source'):assets.release_versions()
+        self.assertEqual(assets.makefile_version('VERSION = 6\nPATCHLEVEL = 18\nSUBLEVEL = 67\nEXTRAVERSION =\n'),'6.18.67')
+        self.assertEqual(assets.makefile_version('VERSION = 2027\nPATCHLEVEL = 01\nSUBLEVEL =\nEXTRAVERSION = -rc4\n'),'2027.01-rc4')
 
     def test_dirty_source_never_reaches_registry_publication(self):
         with patch.object(assets,'run',side_effect=['b'*40,' M recipes/linux-kernel/Dockerfile\n']),patch.object(assets,'published_digest') as registry:

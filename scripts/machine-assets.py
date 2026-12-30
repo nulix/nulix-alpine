@@ -8,11 +8,14 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 MACHINE = 'raspberry-pi-3'
 COMPONENTS = ('linux-kernel', 'u-boot', 'firmware', 'ostree-initramfs')
 PUBLISHED_COMPONENTS = ('rootfs-base', *COMPONENTS)
+RELEASE_VERSION_ARGS = {'rootfs-base': 'ALPINE_VERSION', 'ostree-initramfs': 'INITRAMFS_VERSION'}
+RELEASE_BRANCH_ARGS = {'linux-kernel': 'KERNEL_BRANCH', 'u-boot': 'UBOOT_BRANCH', 'firmware': 'FIRMWARE_BRANCH'}
 LOCK = 'machine-assets.lock.json'
 OVERLAY = 'hosted-machine-assets.hcl'
 
@@ -34,9 +37,14 @@ def fingerprint(component=None):
     plan = json.loads(run(bake() + ['--print', *selected], capture=True))['target']
     uses_builder = component not in ('rootfs-base', 'ostree-initramfs')
     targets = (('nulix-builder',) if uses_builder else ()) + selected
-    recipes = {name: {key: value for key, value in plan[name].items()
-                     if key in ('context', 'dockerfile', 'args', 'contexts', 'platforms')}
-               for name in targets}
+    recipes = {}
+    for name in targets:
+        target = {key: value for key, value in plan[name].items()
+                  if key in ('context', 'dockerfile', 'args', 'contexts', 'platforms')}
+        if 'args' in target:
+            metadata_args = {RELEASE_VERSION_ARGS.get(name), RELEASE_BRANCH_ARGS.get(name)} - {None, 'ALPINE_VERSION'}
+            target['args'] = {key: value for key, value in target['args'].items() if key not in metadata_args}
+        recipes[name] = target
     files = {}
     for directory in (('builder',) if uses_builder else ()) + tuple('recipes/' + name for name in selected):
         for file in sorted((ROOT / directory).rglob('*')):
@@ -47,20 +55,65 @@ def fingerprint(component=None):
     return hashlib.sha256(json.dumps({'recipes': recipes, 'files': files}, sort_keys=True).encode()).hexdigest()
 
 
+def makefile_version(text):
+    values = {}
+    for line in text.splitlines():
+        match = re.match(r'^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION)\s*=\s*(.*?)\s*$', line)
+        if match:
+            values[match.group(1)] = match.group(2)
+    if not values.get('VERSION') or not values.get('PATCHLEVEL'):
+        raise ValueError('Invalid source Makefile version fields')
+    version = values['VERSION'] + '.' + values['PATCHLEVEL']
+    if values.get('SUBLEVEL'):
+        version += '.' + values['SUBLEVEL']
+    return version + values.get('EXTRAVERSION', '')
+
+
+def source_makefile_version(repository, revision):
+    match = re.fullmatch(r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?', repository or '')
+    if not match or not re.fullmatch(r'[a-f0-9]{40}', revision or ''):
+        raise ValueError('Invalid pinned source repository or revision')
+    url = 'https://raw.githubusercontent.com/' + match.group(1) + '/' + revision + '/Makefile'
+    try:
+        with urlopen(url, timeout=30) as response:
+            if response.status != 200:
+                raise ValueError('Source Makefile request failed')
+            text = response.read(131072).decode('utf-8')
+    except OSError as error:
+        raise ValueError('Could not read source Makefile: ' + type(error).__name__) from None
+    return makefile_version(text)
+
+
 def release_versions():
-    value = json.loads((ROOT / 'machines' / (MACHINE + '.components.json')).read_text())
-    if value.get('schemaVersion') != 1 or value.get('machine') != MACHINE or set(value.get('components', {})) != set(PUBLISHED_COMPONENTS):
-        raise ValueError('Invalid component release metadata')
     plan = json.loads(run(bake() + ['--print', *PUBLISHED_COMPONENTS], capture=True))['target']
-    versions = value['components']
-    for component, info in versions.items():
-        if not isinstance(info, dict) or not re.fullmatch(r'[0-9][a-zA-Z0-9._-]{0,70}', info.get('version', '')) or not re.fullmatch(r'[0-9][a-z0-9._-]{0,40}', info.get('line', '')):
-            raise ValueError('Invalid release version/line: ' + component)
-        if '.'.join(info['version'].split('.')[:2]) != info['line']:
-            raise ValueError('Release version does not match its family: ' + component)
+    versions = {}
+    for component in PUBLISHED_COMPONENTS:
+        args = plan.get(component, {}).get('args', {})
+        branch = args.get(RELEASE_BRANCH_ARGS.get(component), '')
+        if component in RELEASE_BRANCH_ARGS and (not isinstance(branch, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,119}', branch)):
+            raise ValueError('Invalid source branch: ' + component)
         revision_arg = {'linux-kernel': 'KERNEL_REV', 'u-boot': 'UBOOT_REV', 'firmware': 'FIRMWARE_REV'}.get(component)
-        if revision_arg and (not re.fullmatch(r'[a-f0-9]{40}', info.get('sourceRevision', '')) or plan[component].get('args', {}).get(revision_arg) != info['sourceRevision']):
-            raise ValueError('Update the component version metadata for the pinned source: ' + component)
+        revision = None
+        if revision_arg:
+            revision = args.get(revision_arg)
+            if not isinstance(revision, str) or not re.fullmatch(r'[a-f0-9]{40}', revision):
+                raise ValueError('Component publication requires a pinned source revision: ' + component)
+        if component in ('linux-kernel', 'u-boot'):
+            repository = args.get('KERNEL_REPO' if component == 'linux-kernel' else 'UBOOT_REPO')
+            version = source_makefile_version(repository, revision)
+        elif component == 'firmware':
+            version = branch
+        else:
+            version = args.get(RELEASE_VERSION_ARGS[component], '')
+        if not isinstance(version, str) or not re.fullmatch(r'[0-9][a-zA-Z0-9._-]{0,70}', version):
+            raise ValueError('Invalid release version: ' + component)
+        line = '.'.join(version.split('.')[:2])
+        if not re.fullmatch(r'[0-9][a-z0-9._-]{0,40}', line):
+            raise ValueError('Invalid release version family: ' + component)
+        info = {'version': version, 'line': line}
+        if revision_arg:
+            info['sourceRevision'] = revision
+        versions[component] = info
     if plan['linux-kernel'].get('args', {}).get('MACHINE_ARCH') != 'arm64' or plan['firmware'].get('args', {}).get('MACHINE_NAME') != MACHINE:
         raise ValueError('Component publication requires the reviewed ARM64 Raspberry Pi 3 profile')
     if plan['rootfs-base'].get('args', {}).get('ALPINE_VERSION') != versions['rootfs-base']['version']:

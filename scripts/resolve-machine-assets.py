@@ -79,10 +79,12 @@ def prepare(root, repository='nulix/nulix-alpine', probe=inspect, ignore_pins=Fa
     if not (root / ('machines/' + MACHINE + '.hcl')).is_file():
         return {'overlay': None, 'reused': [], 'compiled': list(COMPONENTS), 'mode': 'source',
                 'reason': 'Foundation does not provide the supported machine profile'}
+    hcl_file = root / ('machines/' + MACHINE + '.hcl')
     version_file = root / ('machines/' + MACHINE + '.components.json')
     names = COMPONENTS
     source_inputs = {}
-    if version_file.is_file() and tool.is_file():
+    has_release_metadata = version_file.is_file() or 'KERNEL_VERSION' in hcl_file.read_text()
+    if has_release_metadata and tool.is_file():
         publisher = runpy.run_path(str(tool))
         versions = publisher['release_versions']()
         names = publisher['PUBLISHED_COMPONENTS']

@@ -76,7 +76,7 @@ class AssetResolutionTests(unittest.TestCase):
 
     def test_new_recipes_resolve_all_five_machine_scoped_packages(self):
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);self.fixture(root);(root/'machines/raspberry-pi-3.components.json').write_text('{}')
+            root=Path(temp);self.fixture(root);(root/'machines/raspberry-pi-3.hcl').write_text('KERNEL_VERSION')
             names=('rootfs-base',*resolver.COMPONENTS)
             publisher={'PUBLISHED_COMPONENTS':names,'release_versions':lambda:{name:{'line':'6.12'} for name in names},'fingerprint':lambda component=None:'a'*64,'release_descriptor':lambda repo,name,info,source:{'tag':'ghcr.io/'+repo+'/raspberry-pi-3/'+name+'/6.12:input-'+source}}
             with patch.object(resolver.runpy,'run_path',return_value=publisher):
@@ -88,7 +88,7 @@ class AssetResolutionTests(unittest.TestCase):
 
     def test_namespace_migration_reuses_exact_legacy_hardware_before_source_compilation(self):
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);self.fixture(root);(root/'machines/raspberry-pi-3.components.json').write_text('{}')
+            root=Path(temp);self.fixture(root);(root/'machines/raspberry-pi-3.hcl').write_text('KERNEL_VERSION')
             names=('rootfs-base',*resolver.COMPONENTS)
             publisher={'PUBLISHED_COMPONENTS':names,'release_versions':lambda:{name:{} for name in names},'fingerprint':lambda component=None:'a'*64,'release_descriptor':lambda repo,name,info,source:{'tag':'ghcr.io/'+repo+'/raspberry-pi-3/'+name+'/6.12:input-'+source}}
             def probe(image):
@@ -100,7 +100,7 @@ class AssetResolutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             self.fixture(root)
-            (root/'machines/raspberry-pi-3.components.json').write_text('{}')
+            (root/'machines/raspberry-pi-3.hcl').write_text('KERNEL_VERSION')
             names = ('rootfs-base', *resolver.COMPONENTS)
             def descriptor(repo, name, info, source, legacy=False):
                 path = 'raspberry-pi-3/'+name+'/3.22' if legacy else name
