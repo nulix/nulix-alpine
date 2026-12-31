@@ -341,16 +341,21 @@ RUN mkdir -p /out/ostree-repo
 COPY nulix-parent/ /out/ostree-repo/
 RUN rm -f /out/ostree-repo/.gitkeep && \
     if [ -n "$NULIX_PARENT_COMMIT" ]; then \
+        if [ ! -f /out/ostree-repo/config ] || [ ! -d /out/ostree-repo/objects ]; then \
+            echo "seeded parent OSTree repository is incomplete" >&2; exit 1; \
+        fi; \
         ostree --repo=/out/ostree-repo refs --force --create="$OSTREE_BRANCHNAME" "$NULIX_PARENT_COMMIT"; \
     fi
 
 # init empty repo if needed
-RUN if ! ostree --repo=/out/ostree-repo refs 2>&1 > /dev/null; then \
-        echo "creating new ostree repo..."; \
-        ostree --repo=/out/ostree-repo init --mode=archive-z2; \
-    else \
+RUN if [ -f /out/ostree-repo/config ] && [ -d /out/ostree-repo/objects ] && \
+       ostree --repo=/out/ostree-repo refs > /dev/null 2>&1; then \
         echo "reusing existing ostree repo with the following branches:"; \
         ostree --repo=/out/ostree-repo refs; \
+    else \
+        echo "creating new ostree repo..."; \
+        rm -rf /out/ostree-repo && mkdir -p /out/ostree-repo && \
+        ostree --repo=/out/ostree-repo init --mode=archive-z2; \
     fi
 
 # commit the result
