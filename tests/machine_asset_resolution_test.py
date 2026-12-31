@@ -47,14 +47,14 @@ class AssetResolutionTests(unittest.TestCase):
     def test_incomplete_committed_pins_do_not_silently_fall_back(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);self.fixture(root)
-            (root/'machine-assets.lock.json').write_text('{}')
+            (root/'machine-assets-raspberry-pi-3.lock.json').write_text('{}')
             with self.assertRaises(ValueError):resolver.prepare(root,probe=lambda _:self.fail('must not probe'))
 
     def test_current_input_discovery_can_explicitly_ignore_committed_pins(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(resolver, 'fingerprint', return_value='a'*64):
             root = Path(temp)
             self.fixture(root)
-            (root/'machine-assets.lock.json').write_text('{}')
+            (root/'machine-assets-raspberry-pi-3.lock.json').write_text('{}')
             report = resolver.prepare(root, ignore_pins=True, probe=lambda image: (image.rsplit(':', 1)[0]+'@sha256:'+'b'*64, None))
             self.assertEqual(report['mode'], 'discovered')
             self.assertEqual(report['compiled'], [])
@@ -78,7 +78,7 @@ class AssetResolutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);self.fixture(root);(root/'machines/raspberry-pi-3.hcl').write_text('KERNEL_VERSION')
             names=('rootfs-base',*resolver.COMPONENTS)
-            publisher={'PUBLISHED_COMPONENTS':names,'release_versions':lambda:{name:{'line':'6.12'} for name in names},'fingerprint':lambda component=None:'a'*64,'release_descriptor':lambda repo,name,info,source:{'tag':'ghcr.io/'+repo+'/raspberry-pi-3/'+name+'/6.12:input-'+source}}
+            publisher={'PUBLISHED_COMPONENTS':names,'release_versions':lambda machine=None:{name:{'line':'6.12'} for name in names},'fingerprint':lambda component=None,machine=None:'a'*64,'release_descriptor':lambda repo,name,info,source,legacy=False,machine=None:{'tag':'ghcr.io/'+repo+'/raspberry-pi-3/'+name+'/6.12:input-'+source}}
             with patch.object(resolver.runpy,'run_path',return_value=publisher):
                 seen=[]
                 def probe(image):seen.append(image);return image.rsplit(':',1)[0]+'@sha256:'+'b'*64,None
@@ -90,7 +90,7 @@ class AssetResolutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);self.fixture(root);(root/'machines/raspberry-pi-3.hcl').write_text('KERNEL_VERSION')
             names=('rootfs-base',*resolver.COMPONENTS)
-            publisher={'PUBLISHED_COMPONENTS':names,'release_versions':lambda:{name:{} for name in names},'fingerprint':lambda component=None:'a'*64,'release_descriptor':lambda repo,name,info,source:{'tag':'ghcr.io/'+repo+'/raspberry-pi-3/'+name+'/6.12:input-'+source}}
+            publisher={'PUBLISHED_COMPONENTS':names,'release_versions':lambda machine=None:{name:{} for name in names},'fingerprint':lambda component=None,machine=None:'a'*64,'release_descriptor':lambda repo,name,info,source,legacy=False,machine=None:{'tag':'ghcr.io/'+repo+'/raspberry-pi-3/'+name+'/6.12:input-'+source}}
             def probe(image):
                 return (image.rsplit(':',1)[0]+'@sha256:'+'b'*64,None) if '/raspberry-pi-3-' in image else (None,'not published')
             with patch.object(resolver.runpy,'run_path',return_value=publisher):report=resolver.prepare(root,probe=probe)
@@ -102,10 +102,10 @@ class AssetResolutionTests(unittest.TestCase):
             self.fixture(root)
             (root/'machines/raspberry-pi-3.hcl').write_text('KERNEL_VERSION')
             names = ('rootfs-base', *resolver.COMPONENTS)
-            def descriptor(repo, name, info, source, legacy=False):
-                path = 'raspberry-pi-3/'+name+'/3.22' if legacy else name
+            def descriptor(repo, name, info, source, legacy=False, machine=None):
+                path = (machine or 'raspberry-pi-3')+'/'+name+'/3.22' if legacy else name
                 return {'tag': 'ghcr.io/'+repo+'/'+path+':input-'+source}
-            publisher = {'PUBLISHED_COMPONENTS': names, 'release_versions': lambda: {name: {'version': '3.22.2'} for name in names}, 'fingerprint': lambda component=None: 'a'*64, 'release_descriptor': descriptor}
+            publisher = {'PUBLISHED_COMPONENTS': names, 'release_versions': lambda machine=None: {name: {'version': '3.22.2'} for name in names}, 'fingerprint': lambda component=None, machine=None: 'a'*64, 'release_descriptor': descriptor}
             def probe(image):
                 if '/raspberry-pi-3/' in image:
                     return image.rsplit(':', 1)[0]+'@sha256:'+'b'*64, None
@@ -114,5 +114,17 @@ class AssetResolutionTests(unittest.TestCase):
                 report = resolver.prepare(root, probe=probe)
             self.assertEqual(report['compiled'], [])
             self.assertIn('rootfs-base', report['reused'])
+
+    def test_raspberry_pi_4_resolves_its_own_machine_scoped_packages(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(resolver, 'fingerprint', return_value='a'*64):
+            root=Path(temp);self.fixture(root);(root/'machines/raspberry-pi-4.hcl').write_text('')
+            seen=[]
+            def probe(image):
+                seen.append(image)
+                return image.rsplit(':',1)[0]+'@sha256:'+'b'*64,None
+            report=resolver.prepare(root,probe=probe,machine='raspberry-pi-4')
+            self.assertEqual(report['compiled'],[])
+            self.assertTrue(all('/raspberry-pi-4-' in image for image in seen))
+            self.assertEqual(len(seen),4)
 
 if __name__=='__main__':unittest.main()

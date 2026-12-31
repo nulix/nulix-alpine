@@ -70,6 +70,20 @@ class MachineAssetsTests(unittest.TestCase):
             self.assertNotEqual(component_before['u-boot'], assets.fingerprint('u-boot'))
             self.assertEqual(component_before['ostree-initramfs'], assets.fingerprint('ostree-initramfs'))
 
+    def test_machine_specific_board_files_only_invalidate_that_machine(self):
+        plan = {'target': {name: {'context': name} for name in ('nulix-builder', *assets.COMPONENTS)}}
+        with tempfile.TemporaryDirectory() as directory, patch.object(assets, 'ROOT', Path(directory)), patch.object(assets, 'run', return_value=json.dumps(plan)):
+            root = assets.ROOT
+            for machine in ('raspberry-pi-3', 'raspberry-pi-4'):
+                directory_path = root / 'recipes/firmware/files' / machine
+                directory_path.mkdir(parents=True)
+                (directory_path / 'config.txt').write_text(machine)
+            pi3 = assets.fingerprint('firmware', machine='raspberry-pi-3')
+            pi4 = assets.fingerprint('firmware', machine='raspberry-pi-4')
+            (root / 'recipes/firmware/files/raspberry-pi-4/config.txt').write_text('changed')
+            self.assertEqual(pi3, assets.fingerprint('firmware', machine='raspberry-pi-3'))
+            self.assertNotEqual(pi4, assets.fingerprint('firmware', machine='raspberry-pi-4'))
+
     def test_registry_error_does_not_trigger_compilation(self):
         for error in ('unauthorized', 'unexpected status 502'):
             result = subprocess.CompletedProcess([], 1, '', error)
@@ -123,6 +137,16 @@ class VersionedPublicationTests(unittest.TestCase):
         self.assertEqual(dev['image'], stable['image'])
         self.assertIn(':6.12.62-dev-', dev['versionTag'])
         self.assertIn(':6.12.62-',stable['versionTag']);self.assertNotEqual(stable['tag'],dev['tag'])
+
+    def test_raspberry_pi_4_components_use_its_own_machine_namespace(self):
+        info = {'version':'6.18.71','line':'6.18','sourceRevision':'1'*40}
+        pi3 = assets.release_descriptor('nulix/nulix-alpine','linux-kernel',info,'a'*64,machine='raspberry-pi-3')
+        pi4 = assets.release_descriptor('nulix/nulix-alpine','linux-kernel',info,'a'*64,machine='raspberry-pi-4')
+        self.assertEqual(pi3['image'],'ghcr.io/nulix/nulix-alpine/raspberry-pi-3/linux-kernel')
+        self.assertEqual(pi4['image'],'ghcr.io/nulix/nulix-alpine/raspberry-pi-4/linux-kernel')
+        self.assertNotEqual(pi3['publicationHash'],pi4['publicationHash'])
+        base = assets.release_descriptor('nulix/nulix-alpine','rootfs-base',{'version':'3.25.0','line':'3.25'},'a'*64,machine='raspberry-pi-4')
+        self.assertEqual(base['image'],'ghcr.io/nulix/nulix-alpine/rootfs-base/alpine')
 
     def test_first_migration_repackages_hardware_layers_and_only_builds_rootfs_base(self):
         with tempfile.TemporaryDirectory() as directory,patch.object(assets,'ROOT',Path(directory)),patch.object(assets,'release_versions',return_value=self.versions()),patch.object(assets,'fingerprint',return_value='a'*64),patch.object(assets,'check'):

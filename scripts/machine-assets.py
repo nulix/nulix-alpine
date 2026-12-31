@@ -11,13 +11,39 @@ import tempfile
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-MACHINE = 'raspberry-pi-3'
+
+
+def discover_machines(root=ROOT):
+    directory = Path(root) / 'machines'
+    if not directory.is_dir():
+        return ()
+    return tuple(sorted(path.stem for path in directory.glob('*.hcl')
+                        if path.is_file() and not path.is_symlink()
+                        and re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', path.stem)))
+
+
+MACHINES = discover_machines()
+MACHINE = MACHINES[0] if MACHINES else ''
 COMPONENTS = ('linux-kernel', 'u-boot', 'firmware', 'ostree-initramfs')
 PUBLISHED_COMPONENTS = ('rootfs-base', *COMPONENTS)
 RELEASE_VERSION_ARGS = {'rootfs-base': 'ALPINE_VERSION', 'ostree-initramfs': 'INITRAMFS_VERSION'}
 RELEASE_BRANCH_ARGS = {'linux-kernel': 'KERNEL_BRANCH', 'u-boot': 'UBOOT_BRANCH', 'firmware': 'FIRMWARE_BRANCH'}
-LOCK = 'machine-assets.lock.json'
-OVERLAY = 'hosted-machine-assets.hcl'
+
+
+def machine_name(machine=None):
+    return machine or MACHINE
+
+
+def lock_name(machine=None):
+    return 'machine-assets-' + machine_name(machine) + '.lock.json'
+
+
+def overlay_name(machine=None):
+    return 'hosted-machine-assets-' + machine_name(machine) + '.hcl'
+
+
+LOCK = lock_name()
+OVERLAY = overlay_name()
 
 
 def run(args, capture=False):
@@ -25,16 +51,16 @@ def run(args, capture=False):
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
-def bake():
-    return ['docker', 'buildx', 'bake', '-f', 'docker-bake.hcl', '-f', 'machines/' + MACHINE + '.hcl']
+def bake(machine=None):
+    return ['docker', 'buildx', 'bake', '-f', 'docker-bake.hcl', '-f', 'machines/' + machine_name(machine) + '.hcl']
 
 
-def fingerprint(component=None):
+def fingerprint(component=None, machine=None):
     # Preserve the hardware-only fingerprint for adoption of existing publications.
     selected = COMPONENTS if component is None else (component,)
     if any(name not in PUBLISHED_COMPONENTS for name in selected):
         raise ValueError('Unknown machine component')
-    plan = json.loads(run(bake() + ['--print', *selected], capture=True))['target']
+    plan = json.loads(run(bake(machine) + ['--print', *selected], capture=True))['target']
     uses_builder = component not in ('rootfs-base', 'ostree-initramfs')
     targets = (('nulix-builder',) if uses_builder else ()) + selected
     recipes = {}
@@ -46,12 +72,17 @@ def fingerprint(component=None):
             target['args'] = {key: value for key, value in target['args'].items() if key not in metadata_args}
         recipes[name] = target
     files = {}
+    machine = machine_name(machine)
     for directory in (('builder',) if uses_builder else ()) + tuple('recipes/' + name for name in selected):
         for file in sorted((ROOT / directory).rglob('*')):
             if file.is_symlink():
                 raise ValueError('Component recipes must not contain symlinks')
+            relative = file.relative_to(ROOT)
+            # Machine-specific board files do not invalidate another board's components.
+            if len(relative.parts) >= 4 and relative.parts[0] == 'recipes' and relative.parts[2] == 'files' and relative.parts[3] in MACHINES and relative.parts[3] != machine:
+                continue
             if file.is_file():
-                files[file.relative_to(ROOT).as_posix()] = hashlib.sha256(file.read_bytes()).hexdigest()
+                files[relative.as_posix()] = hashlib.sha256(file.read_bytes()).hexdigest()
     return hashlib.sha256(json.dumps({'recipes': recipes, 'files': files}, sort_keys=True).encode()).hexdigest()
 
 
@@ -84,8 +115,9 @@ def source_makefile_version(repository, revision):
     return makefile_version(text)
 
 
-def release_versions():
-    plan = json.loads(run(bake() + ['--print', *PUBLISHED_COMPONENTS], capture=True))['target']
+def release_versions(machine=None):
+    machine = machine_name(machine)
+    plan = json.loads(run(bake(machine) + ['--print', *PUBLISHED_COMPONENTS], capture=True))['target']
     versions = {}
     for component in PUBLISHED_COMPONENTS:
         args = plan.get(component, {}).get('args', {})
@@ -114,32 +146,33 @@ def release_versions():
         if revision_arg:
             info['sourceRevision'] = revision
         versions[component] = info
-    if plan['linux-kernel'].get('args', {}).get('MACHINE_ARCH') != 'arm64' or plan['firmware'].get('args', {}).get('MACHINE_NAME') != MACHINE:
-        raise ValueError('Component publication requires the reviewed ARM64 Raspberry Pi 3 profile')
+    if plan['linux-kernel'].get('args', {}).get('MACHINE_ARCH') != 'arm64' or plan['firmware'].get('args', {}).get('MACHINE_NAME') != machine:
+        raise ValueError('Component publication requires the reviewed ARM64 Raspberry Pi profile')
     if plan['rootfs-base'].get('args', {}).get('ALPINE_VERSION') != versions['rootfs-base']['version']:
         raise ValueError('Rootfs Base version must match ALPINE_VERSION in Bake')
     return versions
 
 
-def release_descriptor(repository, component, info, source_hash, channel='stable', legacy=False):
+def release_descriptor(repository, component, info, source_hash, channel='stable', legacy=False, machine=None):
+    machine = machine_name(machine)
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*', repository) or channel not in ('stable', 'dev'):
         raise ValueError('Invalid repository or release channel')
     if component not in PUBLISHED_COMPONENTS:
         raise ValueError('Unknown component')
-    metadata = {'schemaVersion': 2 if legacy else 3, 'machine': MACHINE, 'component': component,
+    metadata = {'schemaVersion': 2 if legacy else 3, 'machine': machine, 'component': component,
                 'release': info, 'sourceInputsSha256': source_hash, 'channel': channel}
     if not legacy and component in ('rootfs-base', 'ostree-initramfs'):
         metadata.pop('machine')
         metadata['platform'] = 'linux/arm64'
     publication_hash = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()
     if legacy:
-        path = f'{MACHINE}/{component}/{info["line"]}' + ('-dev' if channel == 'dev' else '')
+        path = f'{machine}/{component}/{info["line"]}' + ('-dev' if channel == 'dev' else '')
     elif component == 'rootfs-base':
         path = 'rootfs-base/alpine'
     elif component == 'ostree-initramfs':
         path = 'ostree-initramfs'
     else:
-        path = f'{MACHINE}/{component}'
+        path = f'{machine}/{component}'
     image = f'ghcr.io/{repository}/{path}'
     suffix = '-dev' if channel == 'dev' else ''
     return {'image': image, 'tag': image + ':input-' + publication_hash,
@@ -167,15 +200,16 @@ def published_digest(image, allow_missing_namespace=False):
     return digest
 
 
-def overlay(lock):
+def overlay(lock, machine=None):
+    machine = machine_name(machine)
     components = lock.get('components', {})
     expected = set(PUBLISHED_COMPONENTS if lock.get('schemaVersion') == 2 else COMPONENTS)
-    if lock.get('schemaVersion') not in (1, 2) or lock.get('machine') != MACHINE or set(components) != expected:
+    if lock.get('schemaVersion') not in (1, 2) or lock.get('machine') != machine or set(components) != expected:
         raise ValueError('Invalid component digest lock')
     for name, ref in components.items():
         if not isinstance(ref, str) or not re.fullmatch(r'ghcr\.io/[a-z0-9][a-z0-9._/-]+@sha256:[a-f0-9]{64}', ref) or '..' in ref:
             raise ValueError('Component must use a GHCR sha256 digest: ' + name)
-    lines = ['# Generated by scripts/machine-assets.py; commit with machine-assets.lock.json.',
+    lines = ['# Generated by scripts/machine-assets.py; commit with ' + lock_name(machine) + '.',
              'group "default" {', '  targets = ["ostree-rootfs", "ostree-sd-image"]', '}']
     for target, names in [('ostree-rootfs', (('rootfs-base',) if 'rootfs-base' in components else ()) + ('linux-kernel', 'ostree-initramfs')),
                           ('ostree-sd-image', ('linux-kernel', 'u-boot', 'firmware'))]:
@@ -185,20 +219,21 @@ def overlay(lock):
     return '\n'.join(lines) + '\n'
 
 
-def check():
-    lock = json.loads((ROOT / LOCK).read_text())
-    if lock.get('inputsSha256') != fingerprint():
+def check(machine=None):
+    machine = machine_name(machine)
+    lock = json.loads((ROOT / lock_name(machine)).read_text())
+    if lock.get('inputsSha256') != fingerprint(machine=machine):
         raise ValueError('Hardware recipes changed. Publish new components before building.')
     if lock.get('schemaVersion') == 2:
-        if lock.get('componentVersions') != release_versions() or any(lock.get('componentInputs', {}).get(c) != fingerprint(c) for c in PUBLISHED_COMPONENTS):
+        if lock.get('componentVersions') != release_versions(machine) or any(lock.get('componentInputs', {}).get(c) != fingerprint(c, machine) for c in PUBLISHED_COMPONENTS):
             raise ValueError('Component inputs or release versions changed. Publish fresh pins.')
-    if (ROOT / OVERLAY).read_text() != overlay(lock):
+    if (ROOT / overlay_name(machine)).read_text() != overlay(lock, machine):
         raise ValueError('Component overlay does not match the digest lock')
-    plan = json.loads(run(bake() + ['-f', OVERLAY, '--print'], capture=True))
+    plan = json.loads(run(bake(machine) + ['-f', overlay_name(machine), '--print'], capture=True))
     forbidden = PUBLISHED_COMPONENTS if lock.get('schemaVersion') == 2 else COMPONENTS
     if set(plan['group']['default']['targets']) != {'ostree-rootfs', 'ostree-sd-image'} or any(name in plan['target'] for name in forbidden):
         raise ValueError('Pinned builds must not compile component source targets')
-    print('Verified pinned components for ' + MACHINE)
+    print('Verified pinned components for ' + machine)
 
 
 def add_tag(tag, source, digest, strict=True, create_namespaces=False):
@@ -211,15 +246,23 @@ def add_tag(tag, source, digest, strict=True, create_namespaces=False):
     run(['docker', 'buildx', 'imagetools', 'create', '--prefer-index=false', '--tag', tag, source])
 
 
-def publish(repository, channel='stable', create_namespaces=False, bake_files=()):
+def pin_file(name):
+    return name == 'builder-image.lock.json' or re.fullmatch(
+        r'(?:machine-assets(?:-[a-z0-9-]+)?\.lock\.json|hosted-machine-assets(?:-[a-z0-9-]+)?\.hcl)', name) is not None
+
+
+def publish(repository, channel='stable', create_namespaces=False, bake_files=(), machine=None):
+    machine = machine_name(machine)
+    if machine not in MACHINES:
+        raise ValueError('Unsupported build machine')
     repository = repository.lower()
     revision = run(['git', 'rev-parse', 'HEAD'], capture=True).strip()
     dirty=run(['git','status','--porcelain','--untracked-files=normal'],capture=True)
-    if any(line[3:] not in (LOCK,OVERLAY,'builder-image.lock.json') for line in dirty.splitlines() if line.strip()):
+    if any(line.strip() and not pin_file(line[3:]) for line in dirty.splitlines()):
         raise ValueError('Commit component source and release metadata before publishing so OCI provenance identifies the exact source revision')
-    versions = release_versions()
-    inputs = fingerprint()
-    source_inputs = {c: fingerprint(c) for c in PUBLISHED_COMPONENTS}
+    versions = release_versions(machine)
+    inputs = fingerprint(machine=machine)
+    source_inputs = {c: fingerprint(c, machine) for c in PUBLISHED_COMPONENTS}
     # A common immutable tag identifies the reviewed hardware combination. Rootfs
     # Base has its own independent inputs and never forces hardware recompilation.
     cohort = hashlib.sha256(json.dumps({'inputs': inputs, 'versions': {c: versions[c] for c in COMPONENTS}, 'channel': channel}, sort_keys=True).encode()).hexdigest()
@@ -227,15 +270,15 @@ def publish(repository, channel='stable', create_namespaces=False, bake_files=()
     components = {};reused = [];built = [];repacked = []
     for component in PUBLISHED_COMPONENTS:
         info = versions[component]
-        descriptor = release_descriptor(repository, component, info, source_inputs[component], channel)
+        descriptor = release_descriptor(repository, component, info, source_inputs[component], channel, machine=machine)
         image, tag = descriptor['image'], descriptor['tag']
         digest = published_digest(tag, allow_missing_namespace=create_namespaces)
-        legacy_image = f'ghcr.io/{repository}/{MACHINE}-{component}'
+        legacy_image = f'ghcr.io/{repository}/{machine}-{component}'
         legacy_digest = None
         if digest is None:
             # Move exact publications from the former release-family packages.
             for old_channel in (channel, 'dev' if channel == 'stable' else 'stable'):
-                old = release_descriptor(repository, component, info, source_inputs[component], old_channel, legacy=True)
+                old = release_descriptor(repository, component, info, source_inputs[component], old_channel, legacy=True, machine=machine)
                 legacy_digest = published_digest(old['tag'], allow_missing_namespace=True)
                 if legacy_digest:
                     legacy_image = old['image']
@@ -247,13 +290,13 @@ def publish(repository, channel='stable', create_namespaces=False, bake_files=()
         if digest is None and legacy_digest is None:
             # Promote exact inputs between stable/dev families without compiling.
             # An absent optional peer namespace is not an error for the target.
-            peer = release_descriptor(repository, component, info, source_inputs[component], 'dev' if channel == 'stable' else 'stable')
+            peer = release_descriptor(repository, component, info, source_inputs[component], 'dev' if channel == 'stable' else 'stable', machine=machine)
             legacy_digest = published_digest(peer['tag'], allow_missing_namespace=True)
             if legacy_digest:
                 legacy_image = peer['image']
         labels = {'org.opencontainers.image.source': 'https://github.com/' + repository,
                   'org.opencontainers.image.revision': revision, 'org.opencontainers.image.version': info['version'],
-                  'io.nulix.machine': MACHINE, 'io.nulix.component': component,
+                  'io.nulix.machine': machine, 'io.nulix.component': component,
                   'io.nulix.release.line': info['line'], 'io.nulix.channel': channel,
                   'io.nulix.inputs.sha256': source_inputs[component]}
         if component in ('rootfs-base', 'ostree-initramfs'):
@@ -278,7 +321,7 @@ def publish(repository, channel='stable', create_namespaces=False, bake_files=()
             digest = json.loads(metadata.read_text())['containerimage.digest']
             repacked.append(component)
         else:
-            args = bake() + [arg for file in bake_files for arg in ('-f', file)] + [component, '--set', component + '.output=type=image,push=true', '--set', component + '.tags=' + tag]
+            args = bake(machine) + [arg for file in bake_files for arg in ('-f', file)] + [component, '--set', component + '.output=type=image,push=true', '--set', component + '.tags=' + tag]
             for key, value in labels.items():
                 args += ['--set', component + '.labels.' + key + '=' + value]
             args += ['--set', component + '.cache-from=type=registry,ref=' + image + ':buildcache',
@@ -295,16 +338,17 @@ def publish(repository, channel='stable', create_namespaces=False, bake_files=()
             add_tag(alias, components[component], digest, strict=False, create_namespaces=create_namespaces)
         if component in COMPONENTS:
             add_tag(image + ':' + cohort, components[component], digest, create_namespaces=create_namespaces)
-    previous = json.loads((ROOT / LOCK).read_text()) if (ROOT / LOCK).is_file() else {}
+    lock_file, overlay_file = lock_name(machine), overlay_name(machine)
+    previous = json.loads((ROOT / lock_file).read_text()) if (ROOT / lock_file).is_file() else {}
     if previous.get('inputsSha256') == inputs and previous.get('components') == components:
         revision = previous.get('sourceCommit', revision)
-    lock = {'schemaVersion': 2, 'machine': MACHINE, 'sourceCommit': revision, 'inputsSha256': inputs,
+    lock = {'schemaVersion': 2, 'machine': machine, 'sourceCommit': revision, 'inputsSha256': inputs,
             'componentInputs': source_inputs, 'componentVersions': versions, 'components': components}
-    backups={name:(ROOT/name).read_bytes() if (ROOT/name).exists() else None for name in (LOCK,OVERLAY)}
+    backups={name:(ROOT/name).read_bytes() if (ROOT/name).exists() else None for name in (lock_file,overlay_file)}
     try:
-        (ROOT / LOCK).write_text(json.dumps(lock, indent=2) + '\n')
-        (ROOT / OVERLAY).write_text(overlay(lock))
-        check()
+        (ROOT / lock_file).write_text(json.dumps(lock, indent=2) + '\n')
+        (ROOT / overlay_file).write_text(overlay(lock, machine))
+        check(machine)
     except Exception:
         for name,contents in backups.items():
             if contents is None:(ROOT/name).unlink(missing_ok=True)
@@ -314,20 +358,21 @@ def publish(repository, channel='stable', create_namespaces=False, bake_files=()
     print(summary)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
-            stream.write('\n### Versioned component publication\n\n' + summary.replace('\n', '  \n') + '\n\n' + '\n'.join('- `' + ref + '`' for ref in components.values()) + '\n')
+            stream.write('\n### Versioned component publication (' + machine + ')\n\n' + summary.replace('\n', '  \n') + '\n\n' + '\n'.join('- `' + ref + '`' for ref in components.values()) + '\n')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('publish', 'check', 'versions'))
+    parser.add_argument('--machine', choices=MACHINES, default=MACHINE)
     parser.add_argument('--repository', default='nulix/nulix-alpine')
     parser.add_argument('--channel', choices=('stable', 'dev'), default='stable')
     parser.add_argument('--bake-file', action='append', default=[], help='Additional Bake overlay used for component builds')
     parser.add_argument('--create-namespaces', action='store_true', help='Explicit first-publication bootstrap for GHCR namespaces that return 403 before creation')
     args = parser.parse_args()
     try:
-        if args.command == 'publish': publish(args.repository, args.channel, args.create_namespaces, args.bake_file)
-        elif args.command == 'check': check()
-        else: print(json.dumps(release_versions(), indent=2))
+        if args.command == 'publish': publish(args.repository, args.channel, args.create_namespaces, args.bake_file, args.machine)
+        elif args.command == 'check': check(args.machine)
+        else: print(json.dumps(release_versions(args.machine), indent=2))
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         parser.exit(1, 'Component publication: ' + str(error) + '\n')

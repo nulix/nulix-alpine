@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tarfile
 
-MACHINES = ('raspberry-pi-3',)
+MACHINE_PATTERN = re.compile(r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
 MIN_VERSION = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$')
 SHA = re.compile(r'^[a-f0-9]{64}$')
 PACKAGE = re.compile(r'^[a-z0-9][a-z0-9+_.-]{0,79}$')
@@ -80,11 +80,19 @@ def configuration(value):
     return value
 
 
-def validate_job(job):
+def machine_profiles(project):
+    directory = Path(project) / 'machines'
+    if not directory.is_dir():
+        return set()
+    return {path.stem for path in directory.glob('*.hcl')
+            if path.is_file() and not path.is_symlink() and MACHINE_PATTERN.fullmatch(path.stem)}
+
+
+def validate_job(job, machines=None):
     if not isinstance(job, dict) or job.get('schemaVersion') != 1:
         raise BuildError('Invalid build job')
     machine = job.get('machine')
-    if machine not in MACHINES:
+    if not isinstance(machine, str) or not MACHINE_PATTERN.fullmatch(machine) or machines is not None and machine not in machines:
         raise BuildError('Unsupported build machine')
     version, message = job.get('version'), job.get('message')
     if not isinstance(version, str) or not MIN_VERSION.fullmatch(version):
@@ -173,7 +181,7 @@ def stage_parent(project, archive, commit):
         raise BuildError('Parent archive does not contain an OSTree repository')
 
 
-def machine_overlays(project, config, report):
+def machine_overlays(project, machine, config, report):
     selection = config.get('components')
     if selection:
         spec = importlib.util.spec_from_file_location('component_assets', Path(__file__).with_name('component-assets.py'))
@@ -185,16 +193,18 @@ def machine_overlays(project, config, report):
             raise BuildError(str(error)) from None
         report['machineAssets'] = result
         return [result['overlay']], True
-    pins = [project / name for name in ('machine-assets.lock.json', 'hosted-machine-assets.hcl')]
+    lock_file = 'machine-assets-' + machine + '.lock.json'
+    overlay_file = 'hosted-machine-assets-' + machine + '.hcl'
+    pins = [project / lock_file, project / overlay_file]
     if any(path.exists() or path.is_symlink() for path in pins):
         if not all(path.is_file() and not path.is_symlink() for path in (*pins, project / 'scripts/machine-assets.py')):
             raise BuildError('Incomplete or invalid committed machine asset pins')
-        run([sys.executable, 'scripts/machine-assets.py', 'check'], project, 120)
+        run([sys.executable, 'scripts/machine-assets.py', 'check', '--machine', machine], project, 120)
         report['machineAssets'] = {'mode': 'committed', 'reused': list(COMPONENTS), 'compiled': []}
-        return ['hosted-machine-assets.hcl'], False
-    if not (project / 'machines/raspberry-pi-3.hcl').is_file():
+        return [overlay_file], False
+    if not (project / ('machines/' + machine + '.hcl')).is_file():
         return [], False
-    output = run([sys.executable, 'scripts/resolve-machine-assets.py', '--project', str(project)], project, 180)
+    output = run([sys.executable, 'scripts/resolve-machine-assets.py', '--project', str(project), '--machine', machine], project, 180)
     try:
         resolved = json.loads(output)
     except ValueError:
@@ -265,7 +275,7 @@ def prepare(project, job, parent=None, builder=None, native=False):
     stage_profile(project, config)
     stage_parent(project, parent, parent_commit)
     report = {'schemaVersion': 1, 'machine': machine, 'nativeImage': bool(native)}
-    overlays, selected = machine_overlays(project, config, report)
+    overlays, selected = machine_overlays(project, machine, config, report)
     tooling = builder_overlay(project, overlays, selected)
     if tooling:
         overlays.append(tooling)

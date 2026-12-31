@@ -17,7 +17,7 @@ def command(args, root, capture=True):
 
 
 def bake(root, overlays=()):
-    args = ['docker', 'buildx', 'bake', '-f', 'docker-bake.hcl', '-f', 'machines/raspberry-pi-3.hcl']
+    args = ['docker', 'buildx', 'bake', '-f', 'docker-bake.hcl']
     for overlay in overlays:
         args += ['-f', overlay]
     return args
@@ -105,7 +105,7 @@ def resolve(root, repository='nulix/nulix-alpine', overlays=(), require=False, i
 def publish(root, repository='nulix/nulix-alpine', builder=None):
     root = Path(root).resolve()
     # Only tooling sources are published. Unrelated OS edits do not change them.
-    if command(['git', 'diff', 'HEAD', '--', 'builder', 'docker-bake.hcl', 'machines/raspberry-pi-3.hcl'], root).strip() or command(['git', 'ls-files', '--others', '--exclude-standard', 'builder'], root).strip():
+    if command(['git', 'diff', 'HEAD', '--', 'builder', 'docker-bake.hcl', 'machines'], root).strip() or command(['git', 'ls-files', '--others', '--exclude-standard', 'builder', 'docker-bake.hcl', 'machines'], root).strip():
         raise ValueError('Commit build tooling sources before publishing')
     inputs = fingerprint(root)
     image = image_name(repository)

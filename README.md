@@ -35,10 +35,13 @@ It is designed for:
 
 ```bash
 docker bake -f docker-bake.hcl -f machines/raspberry-pi-3.hcl
+# or for Raspberry Pi 4:
+docker bake -f docker-bake.hcl -f machines/raspberry-pi-4.hcl
 ```
 
 > [!NOTE]
-> Replace the machine file accordingly.
+> Replace `raspberry-pi-3` with `raspberry-pi-4` in the machine file and output
+> paths when building for a Raspberry Pi 4.
 
 ---
 
@@ -145,8 +148,9 @@ See [LICENSE](LICENSE)
 
 Rootfs Base and initramfs are shared ARM64 packages; kernel, bootloader and
 firmware use machine-specific packages such as
-`ghcr.io/nulix/nulix-alpine/raspberry-pi-3/linux-kernel`. Versions are tags, and
+`ghcr.io/nulix/nulix-alpine/raspberry-pi-3/linux-kernel` and
+`ghcr.io/nulix/nulix-alpine/raspberry-pi-4/linux-kernel`. Versions are tags, and
 builds consume immutable digests. The **Build and publish image** workflow
-publishes changed components before assembling the SD image.
+publishes changed components before assembling each machine's SD image.
 See [component publication and consumption](docs/prebuilt-machine-assets.md) for
 release metadata, stable/dev namespaces, reuse rules and GitHub Actions setup.

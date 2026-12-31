@@ -10,8 +10,8 @@ on:
       - docker-bake.hcl
       - scripts/**
       - tests/**
-      - machine-assets.lock.json
-      - hosted-machine-assets.hcl
+      - machine-assets-*.lock.json
+      - hosted-machine-assets-*.hcl
       - builder-image.lock.json
       - .github/workflows/build-and-publish.yml
   pull_request:
@@ -22,8 +22,8 @@ on:
       - docker-bake.hcl
       - scripts/**
       - tests/**
-      - machine-assets.lock.json
-      - hosted-machine-assets.hcl
+      - machine-assets-*.lock.json
+      - hosted-machine-assets-*.hcl
       - builder-image.lock.json
       - .github/workflows/build-and-publish.yml
   workflow_dispatch:
@@ -34,7 +34,7 @@ on:
         options: [stable, dev]
         default: stable
       components_only:
-        description: Publish components without building the SD image
+        description: Publish components without building SD images
         type: boolean
         default: false
       create_namespaces:
@@ -73,7 +73,11 @@ jobs:
       - name: Test asset locking
         run: python3 -m unittest discover -s tests -p '*test.py'
       - name: Validate component release metadata
-        run: python3 scripts/machine-assets.py versions
+        run: |
+          for file in machines/*.hcl; do
+            machine=$(basename "$file" .hcl)
+            python3 scripts/machine-assets.py versions --machine "$machine" > /dev/null
+          done
       - name: Sign in to GHCR
         if: env.PUBLISH == 'true'
         env:
@@ -95,66 +99,62 @@ jobs:
           CHANNEL: ${{ inputs.channel || 'stable' }}
           CREATE_NAMESPACES: ${{ github.event_name != 'workflow_dispatch' || inputs.create_namespaces }}
         run: |
-          args=(publish --repository "$REPOSITORY" --channel "$CHANNEL")
-          if test "$CREATE_NAMESPACES" = true; then args+=(--create-namespaces); fi
           tooling=$(python3 -c 'import json; print(json.load(open("/tmp/nulix-builder-image.json"))["overlay"] or "")')
-          if test -n "$tooling"; then args+=(--bake-file "$tooling"); fi
-          python3 scripts/machine-assets.py "${args[@]}"
-      - name: Prepare image build inputs
-        id: bake-inputs
+          for file in machines/*.hcl; do
+            machine=$(basename "$file" .hcl)
+            args=(publish --machine "$machine" --repository "$REPOSITORY" --channel "$CHANNEL")
+            if test "$CREATE_NAMESPACES" = true; then args+=(--create-namespaces); fi
+            if test -n "$tooling"; then args+=(--bake-file "$tooling"); fi
+            python3 scripts/machine-assets.py "${args[@]}"
+          done
+      - name: Build NULIX Alpine images
         if: inputs.components_only != true
         run: |
-          args=(-f docker-bake.hcl -f machines/raspberry-pi-3.hcl)
-          if test "$PUBLISH" = true; then
-            # Consume the exact digests just published; no component source builds.
-            args+=(-f hosted-machine-assets.hcl)
-          else
-            python3 scripts/resolve-machine-assets.py --repository "$REPOSITORY" --ignore-pins > /tmp/nulix-machine-assets.json
-            cat /tmp/nulix-machine-assets.json
-            overlay=$(python3 -c 'import json; print(json.load(open("/tmp/nulix-machine-assets.json"))["overlay"] or "")')
-            if test -n "$overlay"; then args+=(-f "$overlay"); fi
-          fi
           tooling=$(python3 -c 'import json; print(json.load(open("/tmp/nulix-builder-image.json"))["overlay"] or "")')
-          if test -n "$tooling"; then args+=(-f "$tooling"); fi
-          {
-            echo 'files<<BAKE_FILES'
-            for ((i=1; i<${#args[@]}; i+=2)); do printf '%s\n' "${args[i]}"; done
-            echo 'BAKE_FILES'
-          } >> "$GITHUB_OUTPUT"
-      - name: Build NULIX Alpine image
+          for file in machines/*.hcl; do
+            machine=$(basename "$file" .hcl)
+            args=(-f docker-bake.hcl -f "$file")
+            if test "$PUBLISH" = true; then
+              # Consume the exact digests just published; no component source builds.
+              args+=(-f "hosted-machine-assets-${machine}.hcl")
+            else
+              python3 scripts/resolve-machine-assets.py --machine "$machine" --repository "$REPOSITORY" --ignore-pins > "/tmp/nulix-machine-assets-${machine}.json"
+              cat "/tmp/nulix-machine-assets-${machine}.json"
+              overlay=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["overlay"] or "")' "/tmp/nulix-machine-assets-${machine}.json")
+              if test -n "$overlay"; then args+=(-f "$overlay"); fi
+            fi
+            if test -n "$tooling"; then args+=(-f "$tooling"); fi
+            docker buildx bake "${args[@]}" \
+              --set "ostree-rootfs.cache-from=type=gha,scope=ostree-rootfs-arm64-${machine}" \
+              --set "ostree-rootfs.cache-to=type=gha,scope=ostree-rootfs-arm64-${machine},mode=max" \
+              --set "ostree-sd-image.cache-from=type=gha,scope=ostree-sd-image-arm64-${machine}" \
+              --set "ostree-sd-image.cache-to=type=gha,scope=ostree-sd-image-arm64-${machine},mode=max" \
+              --provenance=false \
+              ostree-rootfs ostree-sd-image
+          done
+      - name: Validate compressed images
         if: inputs.components_only != true
-        uses: docker/bake-action@v6
-        with:
-          source: .
-          files: ${{ steps.bake-inputs.outputs.files }}
-          targets: |
-            ostree-rootfs
-            ostree-sd-image
-          provenance: false
-          set: |
-            ostree-rootfs.cache-from=type=gha,scope=ostree-rootfs-arm64
-            ostree-rootfs.cache-to=type=gha,scope=ostree-rootfs-arm64,mode=max
-            ostree-sd-image.cache-from=type=gha,scope=ostree-sd-image-arm64
-            ostree-sd-image.cache-to=type=gha,scope=ostree-sd-image-arm64,mode=max
-      - name: Validate compressed image
-        if: inputs.components_only != true
-        run: xz --test out/raspberry-pi-3/ostree-sd-image/nulix-os.img.xz
-      - name: Upload OS image
+        run: |
+          for file in machines/*.hcl; do
+            machine=$(basename "$file" .hcl)
+            xz --test "out/${machine}/ostree-sd-image/nulix-os.img.xz"
+          done
+      - name: Upload OS images
         if: inputs.components_only != true
         uses: actions/upload-artifact@v7
         with:
-          name: nulix-os.img.xz
-          path: out/raspberry-pi-3/ostree-sd-image/nulix-os.img.xz
+          name: nulix-os-images
+          path: out/*/ostree-sd-image/nulix-os.img.xz
           if-no-files-found: error
           retention-days: 7
       - name: Save component digest pins
         if: env.PUBLISH == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: raspberry-pi-3-machine-assets
+          name: machine-asset-pins
           path: |
-            machine-assets.lock.json
-            hosted-machine-assets.hcl
+            machine-assets-*.lock.json
+            hosted-machine-assets-*.hcl
             builder-image.lock.json
           retention-days: 30
       - name: Open component digest update for review
@@ -165,7 +165,8 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
         run: |
-          if git diff --quiet -- machine-assets.lock.json hosted-machine-assets.hcl builder-image.lock.json && test -z "$(git ls-files --others --exclude-standard -- machine-assets.lock.json hosted-machine-assets.hcl builder-image.lock.json)"; then
+          paths=(':(glob)machine-assets-*.lock.json' ':(glob)hosted-machine-assets-*.hcl' builder-image.lock.json)
+          if test -z "$(git status --porcelain -- "${paths[@]}")"; then
             echo 'Component pins are already current.'
             exit 0
           fi
@@ -173,10 +174,10 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           branch="foundation-assets/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git checkout -b "$branch"
-          git add machine-assets.lock.json hosted-machine-assets.hcl builder-image.lock.json
-          git commit -m 'build: pin prebuilt Raspberry Pi 3 foundation components'
+          git add -- "${paths[@]}"
+          git commit -m 'build: pin prebuilt Raspberry Pi foundation components'
           git push origin "$branch"
-          if ! gh pr create --base "$BASE_BRANCH" --head "$branch" --title 'Pin prebuilt Raspberry Pi 3 foundation components' --body 'Pins the published Rootfs Base, kernel with matching modules and DTBs, bootloader, firmware and initramfs by machine-scoped, versioned GHCR digest. The SD image was built using these exact digests. Merge after review to record the component composition; later OS builds reuse these inputs.'; then
+          if ! gh pr create --base "$BASE_BRANCH" --head "$branch" --title 'Pin prebuilt Raspberry Pi foundation components' --body 'Pins the published Rootfs Base, kernel with matching modules and DTBs, bootloader, firmware and initramfs by machine-scoped, versioned GHCR digest. The SD images were built using these exact digests. Merge after review to record each machine component composition; later OS builds reuse these inputs.'; then
             echo '::warning::Images and digest-pin branch were published. Automatic PR creation is unavailable; open the PR manually using the workflow summary.'
             compare_url="$SERVER_URL/$REPOSITORY/compare/$BASE_BRANCH...$branch?expand=1"
             printf '\n### Manual review needed\n\nImages are published. [Create the digest-pin pull request](%s), then review and merge it before releasing the foundation.\n' "$compare_url" >> "$GITHUB_STEP_SUMMARY"

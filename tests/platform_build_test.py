@@ -110,6 +110,29 @@ class PlatformBuildTests(unittest.TestCase):
             self.assertIn('dockerfile = "Dockerfile.native"', native)
             self.assertIn('builder = "target:nulix-native-builder"', native)
 
+    def test_raspberry_pi_4_build_uses_its_profile_and_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root)
+            (root / 'machines/raspberry-pi-4.hcl').write_text('')
+            calls = []
+
+            def run(args, cwd, timeout):
+                calls.append(args)
+                if args[1] == 'scripts/resolve-machine-assets.py':
+                    self.assertIn('--machine', args)
+                    self.assertEqual(args[args.index('--machine') + 1], 'raspberry-pi-4')
+                    return json.dumps({'overlay': '.nulix/machine-assets.hcl', 'reused': ['linux-kernel'], 'compiled': []})
+                if args[1] == 'scripts/builder-image.py':
+                    return json.dumps({'overlay': '.nulix/builder-image.hcl'})
+                raise AssertionError(args)
+
+            with patch.object(build, 'run', side_effect=run):
+                report = build.prepare(root, job(machine='raspberry-pi-4', parentCommit=None))
+            self.assertIn('machines/raspberry-pi-4.hcl', report['args'])
+            self.assertEqual(report['outputs'], {'rootfs': 'out/raspberry-pi-4/ostree-rootfs', 'image': 'out/raspberry-pi-4/ostree-sd-image'})
+            self.assertIn('ostree-rootfs.args.OSTREE_BRANCHNAME=stable/raspberry-pi-4', report['args'])
+
     def test_selected_components_use_canonical_overlay_without_rewriting_the_recipe(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

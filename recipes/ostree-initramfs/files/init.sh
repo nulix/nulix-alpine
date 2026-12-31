@@ -31,6 +31,23 @@ get_ostree_sysroot() {
   echo "LABEL=otaroot"
 }
 
+wait_for_sysroot_device() {
+  attempts=0
+  while [ "$attempts" -lt 100 ]; do
+    case "$ostree_sysroot" in
+      LABEL=*|UUID=*) device=$(findfs "$ostree_sysroot" 2>/dev/null || true) ;;
+      *) device="$ostree_sysroot" ;;
+    esac
+    if [ -n "$device" ] && [ -b "$device" ]; then
+      echo "$device"
+      return 0
+    fi
+    attempts=$((attempts + 1))
+    usleep 100000
+  done
+  return 1
+}
+
 export PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/lib/ostree
 
 log_info "Starting OSTree initrd script"
@@ -54,12 +71,13 @@ grep -q smackfs /proc/filesystems && {
 mkdir -p /sysroot
 ostree_sysroot=$(get_ostree_sysroot)
 
-mount "$ostree_sysroot" /sysroot || {
-  # The SD card in the R-Car M3 takes a bit of time to come up
-  # Retry the mount if it fails the first time
+# SD cards and other boot media can enumerate after the initramfs starts.
+sysroot_device=$(wait_for_sysroot_device) || bail_out "Unable to find $ostree_sysroot"
+log_info "Mounting $ostree_sysroot ($sysroot_device) on /sysroot"
+mount "$sysroot_device" /sysroot || {
   log_info "Mounting $ostree_sysroot failed, waiting 5s for the device to be available..."
   sleep 5
-  mount "$ostree_sysroot" /sysroot || bail_out "Unable to mount $ostree_sysroot as physical sysroot"
+  mount "$sysroot_device" /sysroot || bail_out "Unable to mount $ostree_sysroot as physical sysroot"
 }
 
 ostree-prepare-root /sysroot

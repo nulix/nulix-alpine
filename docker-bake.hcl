@@ -1,9 +1,25 @@
+variable "MACHINE_NAME" {
+  default = "raspberry-pi-3"
+}
+
+variable "MACHINE_ARCH" {
+  default = "arm64"
+}
+
+variable "KERNEL_IMAGE" {
+  default = "Image"
+}
+
+variable "UBOOT_ENV_SIZE" {
+  default = "0x4000"
+}
+
 variable "ALPINE_VERSION" {
   default = "3.25.0"
 }
 
 variable "INITRAMFS_VERSION" {
-  default = "1.0.0"
+  default = "1.0.1"
 }
 
 variable "DISTRO_VERSION" {

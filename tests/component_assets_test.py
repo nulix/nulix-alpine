@@ -22,6 +22,9 @@ class ComponentAssetsTests(unittest.TestCase):
             root = Path(directory)
             recipe = root / 'recipes/ostree-rootfs/Dockerfile'
             recipe.parent.mkdir(parents=True)
+            (root / 'machines').mkdir()
+            (root / 'machines/raspberry-pi-3.hcl').write_text('')
+            (root / 'machines/raspberry-pi-4.hcl').write_text('')
             original = 'FROM rootfs-base AS rootfs\nRUN echo base\n'
             recipe.write_text(original)
             selected = self.selection()
@@ -39,6 +42,9 @@ class ComponentAssetsTests(unittest.TestCase):
             root = Path(directory)
             recipe = root / 'recipes/ostree-rootfs/Dockerfile'
             recipe.parent.mkdir(parents=True)
+            (root / 'machines').mkdir()
+            (root / 'machines/raspberry-pi-3.hcl').write_text('')
+            (root / 'machines/raspberry-pi-4.hcl').write_text('')
             recipe.write_text('FROM rootfs-base AS rootfs\n')
             selection = self.selection()
             for invalid in [{**selection, 'kernel': 'ghcr.io/other/kernel@sha256:' + 'a' * 64},
@@ -55,6 +61,9 @@ class ComponentAssetsTests(unittest.TestCase):
             root = Path(directory)
             recipe = root / 'recipes/ostree-rootfs/Dockerfile'
             recipe.parent.mkdir(parents=True)
+            (root / 'machines').mkdir()
+            (root / 'machines/raspberry-pi-3.hcl').write_text('')
+            (root / 'machines/raspberry-pi-4.hcl').write_text('')
             recipe.write_text('FROM rootfs-base AS rootfs\n')
             names = {'base': 'rootfs-base/alpine', 'kernel': 'raspberry-pi-3/linux-kernel',
                      'uboot': 'raspberry-pi-3/u-boot', 'firmware': 'raspberry-pi-3/firmware',
@@ -66,6 +75,26 @@ class ComponentAssetsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 recipe.write_text('FROM alpine:3.22 AS rootfs\n')
                 assets.prepare(root, {'components': selection})
+
+    def test_raspberry_pi_4_machine_components_are_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            recipe = root / 'recipes/ostree-rootfs/Dockerfile'
+            recipe.parent.mkdir(parents=True)
+            (root / 'machines').mkdir()
+            (root / 'machines/raspberry-pi-3.hcl').write_text('')
+            (root / 'machines/raspberry-pi-4.hcl').write_text('')
+            recipe.write_text('FROM rootfs-base AS rootfs\n')
+            names = {'base': 'rootfs-base/alpine', 'kernel': 'raspberry-pi-4/linux-kernel',
+                     'uboot': 'raspberry-pi-4/u-boot', 'firmware': 'raspberry-pi-4/firmware',
+                     'initramfs': 'ostree-initramfs'}
+            selection = {'schemaVersion': 1, **{role: 'ghcr.io/nulix/nulix-alpine/' + suffix + '@sha256:' + str(index + 1) * 64 for index, (role, suffix) in enumerate(names.items())}}
+            report = assets.prepare(root, {'components': selection})
+            overlay = (root / report['overlay']).read_text()
+            self.assertIn('linux-kernel = "docker-image://' + selection['kernel'] + '"', overlay)
+            self.assertIn('u-boot = "docker-image://' + selection['uboot'] + '"', overlay)
+            with self.assertRaises(ValueError):
+                assets.prepare(root, {'components': {**selection, 'kernel': selection['kernel'].replace('/linux-kernel', '/firmware')}})
 
 
 if __name__ == '__main__':

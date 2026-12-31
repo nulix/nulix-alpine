@@ -9,9 +9,22 @@
       "profileReady": true,
       "delivery": "reflash",
       "components": {
-        "kernel": "raspberrypi/linux@a1073743767f9e7fdc7017ababd2a07ea0c97c1c",
-        "bootloader": "u-boot/u-boot@e50b1e8715011def8aff1588081a2649a2c6cd47",
-        "firmware": "raspberrypi/firmware@f1ea7092589bc9627c23916132baa7841932b707",
+        "kernel": "raspberrypi/linux@664804e82bca22c2e318d8b626e5d2b235e73466",
+        "bootloader": "u-boot/u-boot@904d52b8cc8ae5e7983fc2a328a1fde200702c93",
+        "firmware": "raspberrypi/firmware@6f0881cba8bea8ec24956a5718714730e9936ec5",
+        "agent": "0.7.1"
+      }
+    },
+    {
+      "id": "raspberrypi-4-model-b",
+      "buildProfile": "raspberry-pi-4",
+      "hosted": true,
+      "profileReady": true,
+      "delivery": "reflash",
+      "components": {
+        "kernel": "raspberrypi/linux@664804e82bca22c2e318d8b626e5d2b235e73466",
+        "bootloader": "u-boot/u-boot@904d52b8cc8ae5e7983fc2a328a1fde200702c93",
+        "firmware": "raspberrypi/firmware@6f0881cba8bea8ec24956a5718714730e9936ec5",
         "agent": "0.7.1"
       }
     }
